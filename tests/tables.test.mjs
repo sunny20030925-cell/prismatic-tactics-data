@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {parseStatRow, validateHeader, mergeObservedRows, sourceImageId} from '../units-items.mjs';
+import {parseStatRow, validateHeader, mergeObservedRows, sourceImageId, validateItemCategories} from '../units-items.mjs';
 
 const requirements = JSON.parse(readFileSync(new URL('../requirements.json', import.meta.url), 'utf8'));
 const dictionary = requirements.units.dictionary;
@@ -11,6 +11,15 @@ const icon = (id, kind = 'items') => ({src: 'https://cdn.metatft.com/file/metatf
 const rakan = () => ({index: 0, primary: {...icon('DA_Rakan19', 'champions'), classes: 'TableItemImg'}, tier: 'S', avg: '2.14',
   win: '41.6%', games: '117,191 ', pick: '4.0%',
   links: ['DA_ThiefsGloves', 'DA_Morellonomicon', 'DA_AdaptiveHelm', 'DA_ProtectorsVow', 'DA_VoidStaff'].map(id => icon(id))});
+
+test('the five observed item categories keep Emblem and Trait Item separate and inactive',()=>{
+  const chips=['Normal Item','Artifact Item','Radiant Item','Emblem','Trait Item'].map(label=>({label,classes:'StatOptionChip ItemTypeChip'}));
+  assert.doesNotThrow(()=>validateItemCategories(chips));
+  assert.throws(()=>validateItemCategories(chips.slice(0,4)),{code:'TABLE_CATEGORIES_CHANGED'});
+  assert.throws(()=>validateItemCategories([...chips.slice(0,3),{label:'Emblem/Trait Item',classes:'StatOptionChip ItemTypeChip'}]),{code:'TABLE_CATEGORIES_CHANGED'});
+  assert.throws(()=>validateItemCategories([...chips,{label:'Unknown Item',classes:'StatOptionChip ItemTypeChip'}]),{code:'TABLE_CATEGORIES_CHANGED'});
+  assert.throws(()=>validateItemCategories(chips.map((chip,i)=>i===4?{...chip,classes:chip.classes+' active'}:chip)),{code:'TABLE_CATEGORY_FILTERED'});
+});
 
 test('unit parsing preserves the five source-ordered items and real page denominator', () => {
   const parsed = parseStatRow(rakan(), 'units', dictionary, 2910488);

@@ -120,10 +120,19 @@ async function clearSearchAndCheckCategories(page, kind) {
   await page.locator(kind === 'units' ? '#unitsearch' : '#itemsearch').fill('');
   if (kind === 'items') {
     const chips = await page.locator('.StatOptionChip.ItemTypeChip').evaluateAll(nodes => nodes.map(n => ({classes: n.className, label: n.querySelector('img.ItemTypeIcon')?.alt})));
-    const expected = ['Normal Item', 'Artifact Item', 'Radiant Item', 'Emblem/Trait Item'];
-    ensure(JSON.stringify(chips.map(c => c.label).sort()) === JSON.stringify(expected.sort()), 'TABLE_CATEGORIES_CHANGED', 'The item category controls changed.');
-    ensure(chips.every(c => clean(c.classes) === 'StatOptionChip ItemTypeChip'), 'TABLE_CATEGORY_FILTERED', 'An item category filter is active or changed; do not publish an incomplete all-item table.');
+    validateItemCategories(chips);
   }
+}
+
+export function validateItemCategories(chips) {
+  const expected = ['Normal Item', 'Artifact Item', 'Radiant Item', 'Emblem', 'Trait Item'];
+  const detail = JSON.stringify(Array.isArray(chips) ? chips.slice(0,8).map(chip => ({
+    label:String(chip?.label ?? '').slice(0,120),classes:String(chip?.classes ?? '').slice(0,160)
+  })) : []);
+  ensure(Array.isArray(chips) && JSON.stringify(chips.map(c => c?.label).sort()) === JSON.stringify([...expected].sort()),
+    'TABLE_CATEGORIES_CHANGED', 'The item category controls changed: ' + detail);
+  ensure(chips.every(c => clean(c.classes) === 'StatOptionChip ItemTypeChip'), 'TABLE_CATEGORY_FILTERED',
+    'An item category filter is active or changed; do not publish an incomplete all-item table: ' + detail);
 }
 
 async function readVisibleRows(page, kind) {
