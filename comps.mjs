@@ -4,15 +4,65 @@ export function parseCompHeader(observed) {
   const valid = Array.isArray(rows) && rows.length === 1 && /^Comps Analyzed:/.test(rows[0].label)
     && Array.isArray(rows[0].values) && rows[0].values.length === 1
     && /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(rows[0].values[0])
-    && Array.isArray(counts) && counts.length === 1 && /^\(\s*[1-9]\d*\s*\)$/.test(counts[0])
+    && Array.isArray(counts) && counts.length <= 1 && counts.every(value => /^\(\s*\d+\s*\)$/.test(value))
     && Array.isArray(observed.filters) && observed.filters.length === 4;
-  if (!valid) throw Object.assign(new Error('Missing or ambiguous independently displayed comp totals'), {code:'COMP_HEADER_INCOMPLETE'});
+  if (!valid) throw Object.assign(new Error('Missing comp denominator or ambiguous expanded-count label'), {code:'COMP_HEADER_INCOMPLETE'});
   const denominator = Number(rows[0].values[0].replaceAll(',', ''));
-  const independentCount = Number(counts[0].match(/\d+/)[0]);
-  if (!Number.isSafeInteger(denominator) || denominator <= 0 || !Number.isSafeInteger(independentCount)) {
-    throw Object.assign(new Error('Invalid independently displayed comp totals'), {code:'COMP_HEADER_INCOMPLETE'});
+  const expandedCount = counts.length ? Number(counts[0].match(/\d+/)[0]) : null;
+  if (!Number.isSafeInteger(denominator) || denominator <= 0 || (expandedCount !== null && !Number.isSafeInteger(expandedCount))) {
+    throw Object.assign(new Error('Invalid comp denominator or expanded count'), {code:'COMP_HEADER_INCOMPLETE'});
   }
-  return {denominator, filters:observed.filters, independentCount};
+  // ClosedCompCount is the number of expanded cards, observed to fall by one
+  // when one card closes while the total source roster remains unchanged.
+  return {denominator, filters:observed.filters, expandedCount};
+}
+
+export function parseCompCensus(rowIds) {
+  if (!Array.isArray(rowIds) || !rowIds.length || rowIds.some(id => typeof id !== 'string' || !/^row_\d+$/.test(id))
+    || new Set(rowIds).size !== rowIds.length) {
+    throw Object.assign(new Error('Missing, duplicate or invalid source row IDs in the rendered comp census'),{code:'COMP_CENSUS_INVALID'});
+  }
+  const sourceIds = rowIds.map(id => id.slice(4));
+  return {countMethod:'rendered-row-id-census',sourceIds,independentCount:sourceIds.length};
+}
+
+export function assertCompCensusMatches(expected, ...observedSets) {
+  const validate = ids => Array.isArray(ids) && ids.length > 0 && ids.every(id => typeof id === 'string' && /^\d+$/.test(id))
+    && new Set(ids).size === ids.length;
+  if (!validate(expected) || observedSets.some(ids => !validate(ids) || JSON.stringify([...ids].sort()) !== JSON.stringify([...expected].sort()))) {
+    throw Object.assign(new Error('Captured comp IDs or the final DOM census differ from the initial source census'),{code:'COMP_CENSUS_MISMATCH'});
+  }
+}
+
+/** Independently visit the complete rendered source list before reading rows. */
+export async function collectCompCensus(page) {
+  await page.locator('.CompListContainer').waitFor({state:'visible'});
+  const read = () => page.locator('.CompListContainer .CompRow').evaluateAll(rows => rows.map(row => row.id));
+  const visited = new Set();
+  let stablePasses = 0;
+  for (let pass = 1; pass <= 8; pass++) {
+    const before = parseCompCensus(await read());
+    for (const id of before.sourceIds) {
+      if (visited.has(id)) continue;
+      await page.locator('#row_' + id).scrollIntoViewIfNeeded();
+      await page.locator('#row_' + id + ' .Comp_Title').waitFor({state:'visible'});
+      visited.add(id);
+    }
+    await page.locator('#row_' + before.sourceIds.at(-1)).scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    // Allow the scroll-triggered render to paint before taking the next DOM
+    // census; source title waits above, not a fabricated total, establish load.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const after = parseCompCensus(await read());
+    if (before.sourceIds.some(id => !after.sourceIds.includes(id))) throw Object.assign(new Error('A source row disappeared during DOM census'),{code:'COMP_CENSUS_MISMATCH'});
+    const pageEnd = await page.evaluate(() => ({scrollY:window.scrollY,viewport:window.innerHeight,height:document.documentElement.scrollHeight}));
+    const atEnd = pageEnd.scrollY + pageEnd.viewport >= pageEnd.height - 2;
+    const unchanged = JSON.stringify(before.sourceIds) === JSON.stringify(after.sourceIds);
+    stablePasses = atEnd && unchanged && after.sourceIds.every(id => visited.has(id)) ? stablePasses + 1 : 0;
+    if (stablePasses >= 2) return {...after,passes:pass,stablePasses,loadedTitles:visited.size,pageEnd,
+      capturedAt:new Date(Date.now()+28800000).toISOString().replace('Z','+08:00')};
+  }
+  throw Object.assign(new Error('The source row-ID census did not stabilize at the page end'),{code:'COMP_CENSUS_UNSTABLE'});
 }
 
 export function validateCompCapture(row, path, scope = null) {
@@ -63,31 +113,29 @@ export async function collectComps(page, scope) {
   }));
   const readHeader = async () => parseCompHeader(await readRawHeader());
   await page.locator('.CompRow').first().waitFor({state:'visible'});
-  // The row shell can render before its independently displayed totals. Wait
-  // for the same visible evidence we validate below, without substituting a
-  // row count for the source's own count or weakening any scope checks.
+  // The source denominator can arrive after the row shells. Expanded-card
+  // counts are optional here and are never used as a total roster count.
   try {
     await page.waitForFunction(() => {
       const rows = Array.from(document.querySelectorAll('.DataInfoRow')).filter(row => /^Comps Analyzed:/.test(row.innerText.trim()));
-      const counts = document.querySelectorAll('button.CompUnhideButton span.ClosedCompCount');
-      if (rows.length !== 1 || counts.length !== 1) return false;
+      if (rows.length !== 1) return false;
       const values = rows[0].querySelectorAll('.DataInfoNumber');
       if (values.length !== 1) return false;
-      const denominator = values[0].innerText.trim(), count = counts[0].innerText.trim();
-      return /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(denominator) && Number(denominator.replaceAll(',', '')) > 0
-        && /^\(\s*[1-9]\d*\s*\)$/.test(count);
+      const denominator = values[0].innerText.trim();
+      return /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(denominator) && Number(denominator.replaceAll(',', '')) > 0;
     }, null, {timeout: 30_000});
   } catch (error) {
     const visible = await readRawHeader();
     visible.renderedRowShells = await page.locator('.CompRow').count();
-    throw new Error('Independent comp totals did not become visible within 30 seconds: ' + JSON.stringify(visible), {cause: error});
+    throw new Error('The comp sample denominator did not become visible within 30 seconds: ' + JSON.stringify(visible), {cause: error});
   }
-  const header = await readHeader();
+  const censusAtStart = await collectCompCensus(page);
+  const initialHeader = await readHeader();
+  const header = {denominator:initialHeader.denominator,filters:initialHeader.filters,
+    independentCount:censusAtStart.independentCount,countMethod:censusAtStart.countMethod};
   for (const value of ['Ranked',scope.patch,scope.window]) if(!header.filters.includes(value)) throw Error('Unexpected comps scope: '+value);
   if(!header.filters.some(x=>x.replace(/\s/g,'')==='Emerald+')) throw Error('Unexpected rank scope');
-  if(!Number.isSafeInteger(header.denominator)||header.denominator<=0||!Number.isSafeInteger(header.independentCount)||header.independentCount<=0) throw Error('Missing independently displayed comp total');
-  const ids = await page.locator('.CompRow').evaluateAll(rows=>rows.map(r=>r.id.replace(/^row_/,'')));
-  if(ids.length!==header.independentCount||new Set(ids).size!==ids.length||ids.some(id=>!/^\d+$/.test(id))) throw Error('Incomplete comp list');
+  const ids = censusAtStart.sourceIds;
   const rows=[],paths=[];
   for(const id of ids){
     // CompRow placeholders exist before their titles/details are lazy-loaded.
@@ -123,12 +171,16 @@ export async function collectComps(page, scope) {
     validateCompCapture(row,path,scope);
     rows.push(row);paths.push(path);
   }
+  const censusAtFinish = await collectCompCensus(page);
+  assertCompCensusMatches(ids,censusAtFinish.sourceIds,rows.map(row=>row[0]),paths.map(path=>path.id));
   const end=await readHeader();
-  if(JSON.stringify(header)!==JSON.stringify(end)) throw Error('Source changed during comp capture; retain previous complete capture');
+  if(header.denominator!==end.denominator||JSON.stringify(header.filters)!==JSON.stringify(end.filters)) throw Error('Source changed during comp capture; retain previous complete capture');
+  if(end.expandedCount!==header.independentCount) throw Error('The visible expanded-card count does not match every independently censused source ID');
   const capturedAt=new Date(Date.now()+28800000).toISOString().replace('Z','+08:00');
   const common={source,retrievedDate:capturedAt.slice(0,10),timezone:'Asia/Taipei',patch:scope.patch,queue:'Ranked',rank:'Emerald+',window:scope.window,
-    method:'Playwright rendered public DOM; all rows expanded; no private endpoints or hidden application state.',notes:'Independently displayed count and denominator verified before and after capture. No unobserved late boards added.'};
+    method:'Playwright rendered public DOM; independent row-ID census before and after capture; every source ID expanded.',notes:'Roster count comes from a separate fully scrolled DOM ID census, not a source-reported total. The expanded-card UI count is a final cross-check. The same source IDs and page denominator must remain unchanged. No unobserved late boards added.'};
   return {observed_count:header.independentCount,
     comps:{...common,capturedAt,compsAnalyzed:header.denominator,columns:['id','title','tier','tags','traits','units','avgPlacement','playersPerLobby','winRate','top4Rate'],rows},
-    paths:{...common,rows:paths},evidence:{header,expanded:paths.length,earlyBoards:paths.reduce((n,p)=>n+p.early.length,0)}};
+    paths:{...common,rows:paths},evidence:{header,countMethod:censusAtStart.countMethod,sourceIds:[...ids],censusAtStart,censusAtFinish,
+      expanded:end.expandedCount,earlyBoards:paths.reduce((n,p)=>n+p.early.length,0)}};
 }

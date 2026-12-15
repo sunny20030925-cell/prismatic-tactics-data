@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateCompCapture,parseCompHeader} from '../comps.mjs';
+import {validateCompCapture,parseCompHeader,parseCompCensus,assertCompCensusMatches} from '../comps.mjs';
 import {readFileSync} from 'node:fs';
 const dictionary=JSON.parse(readFileSync(new URL('../requirements.json',import.meta.url),'utf8')).paths.dictionary;
 const scope={patch:'19.1c',pathDictionary:dictionary};
@@ -10,24 +10,47 @@ function headerFixture() {
     filters:['Ranked','19.1c','Last 7 Days','Emerald+'],countLabels:['(43)']};
 }
 
-test('the observed count button and denominator row remain independent of adjacent rank text',()=>{
+test('the observed count button measures expanded cards and is absent on a fresh page',()=>{
   const header=headerFixture();
   const parsed=parseCompHeader(header);
-  assert.equal(parsed.independentCount,43);
+  assert.equal(parsed.expandedCount,43);
+  assert.equal(parsed.independentCount,undefined);
   assert.equal(parsed.denominator,2912304);
   assert.deepEqual(parsed.filters,header.filters);
-  header.countLabels=['( 43 )'];
-  assert.equal(parseCompHeader(header).independentCount,43);
+  header.countLabels=['( 42 )'];
+  assert.equal(parseCompHeader(header).expandedCount,42);
+  header.countLabels=[];
+  assert.equal(parseCompHeader(header).expandedCount,null);
+  header.countLabels=['(0)'];
+  assert.equal(parseCompHeader(header).expandedCount,0);
 });
 
 test('loading, malformed and duplicate visible count labels cannot become a complete header',()=>{
   for(const change of [
-    {countLabels:[]},{countLabels:['']},{countLabels:['Loading…']},{countLabels:['(0)']},
+    {countLabels:['']},{countLabels:['Loading…']},
     {countLabels:['(43)','(43)']},{denominatorRows:[]},
     {denominatorRows:[{label:'Comps Analyzed:',values:['']}]},
     {denominatorRows:[{label:'Comps Analyzed:',values:['2,91,304']}]},
     {denominatorRows:[{label:'Comps Analyzed:',values:['2,912,304','2,912,304']}]}
   ]) assert.throws(()=>parseCompHeader({...headerFixture(),...change}),{code:'COMP_HEADER_INCOMPLETE'});
+});
+
+test('the independent DOM census preserves source IDs and has no fixed expected count',()=>{
+  const census=parseCompCensus(['row_430010','row_430015','row_430008']);
+  assert.deepEqual(census,{countMethod:'rendered-row-id-census',sourceIds:['430010','430015','430008'],independentCount:3});
+  assertCompCensusMatches(census.sourceIds,['430008','430015','430010']);
+  assert.equal(parseCompCensus(['row_430010']).independentCount,1);
+  for(const ids of [[],['430010'],['row_430010','row_430010'],['row_undefined']]) {
+    assert.throws(()=>parseCompCensus(ids),{code:'COMP_CENSUS_INVALID'});
+  }
+});
+
+test('a changed final census or equally sized wrong captured roster cannot pass completeness',()=>{
+  const ids=['430010','430015','430008'];
+  for(const changed of [['430010','430015'],['430010','430015','430000'],['430010','430015','430015'],[...ids,'430000']]) {
+    assert.throws(()=>assertCompCensusMatches(ids,changed),{code:'COMP_CENSUS_MISMATCH'});
+    assert.throws(()=>assertCompCensusMatches(ids,ids,changed),{code:'COMP_CENSUS_MISMATCH'});
+  }
 });
 
 function fixture() {

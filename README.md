@@ -1,6 +1,6 @@
 # 公開 TFT 資料擷取器
 
-這是稜鏡棋室使用的獨立公開資料擷取程式，程式庫為 `sunny20030925-cell/prismatic-tactics-data`。目前程式與離線檢查已備妥，首次 GitHub runner 已執行到瀏覽器安裝；尚未完成公開來源擷取與棋室端到端發布驗收，不能把本目錄或綠燈測試當成自動更新已成功。
+這是稜鏡棋室使用的獨立公開資料擷取程式，程式庫為 `sunny20030925-cell/prismatic-tactics-data`。目前程式與離線檢查已備妥，GitHub runner 已通過瀏覽器安裝與來源條件選擇；尚未完成公開來源完整擷取與棋室端到端發布驗收，不能把本目錄或綠燈測試當成自動更新已成功。
 
 公開內容限擷取程式、已公開的棋子／裝備／增幅裝置識別字典，以及重新擷取的公開統計。此程式不需要個人戰績、MetaTFT 帳號或棋室寫入密鑰。
 
@@ -33,7 +33,11 @@ wholePatchCovered        = exactPatchStart >= conservativeLowerBound
 
 ## 完整性與失敗行為
 
-英雄與道具表依 DOM 的獨立總數逐段捲動，按照原始列索引累積；缺列、重複身分、捲動重疊列變動、分母不明或來源條件改變都會停止。Artifact 圖框不當成裝備，特殊道具只有一至四名熱門持有者時保留真實數量。陣容詳情逐列載入，每個已顯示陣容都必須有對應完整路線。增幅裝置的表格與分級清單逐一交叉核對身分、評級、稀有度及獨立筆數。
+英雄與道具表依 DOM 的獨立總數逐段捲動，按照原始列索引累積；缺列、重複身分、捲動重疊列變動、分母不明或來源條件改變都會停止。Artifact 圖框不當成裝備，特殊道具只有一至四名熱門持有者時保留真實數量。增幅裝置的表格與分級清單逐一交叉核對身分、評級、稀有度及獨立筆數。
+
+陣容完整性使用 `countMethod: rendered-row-id-census`：先獨立逐段捲動 `.CompListContainer`，等待每個來源 row shell 的可見標題載入，抵達最後來源列與頁尾，取得穩定、無重複的原始 `row_ID` 名單。逐 ID 讀取完整陣容與 4／5／6／7 等過渡盤面後，再做第二次完整 DOM ID census；開始名單、完成名單、實際陣容與路線的 ID 集合必須完全相同。這是獨立 DOM 清點，**不是來源自報總筆數**，也沒有把擷取結果的長度當預期筆數或硬編碼 43。
+
+公開 UI 的 `ClosedCompCount` 經實際關閉單張卡片驗證，是「已展開卡片數」，不能當全表總數。它只在最後交叉核對：所有 census ID 展開後，可見展開數也必須與 census 相同。證據保留兩次原始 ID 名單、捲動頁尾、穩定次數、實際時間及最後展開數。
 
 只有五份原始來源完整、同輪日期與範圍相符後，才原子替換 `data/current.json`。任何失敗都保留原檔位元內容；不重新標記舊快照日期。首次執行失敗時沒有新快照可發布。遇到 HTTP 拒絕、登入、人機驗證或存取限制就停止，不處理 CAPTCHA、不更換代理、不修改指紋或重試來繞過限制。
 
@@ -51,7 +55,7 @@ wholePatchCovered        = exactPatchStart >= conservativeLowerBound
 
 `.github/workflows/refresh.yml` 只允許 **公開 repository + 標準 `ubuntu-24.04` GitHub-hosted runner**；若程式庫變成 private，job 在配置 runner 前跳過。不使用 larger runners、付費 API、TinyFish、試用點數、Actions artifact、cache、Packages 或額外付費儲存。依 [GitHub 官方計費說明](https://docs.github.com/en/billing/concepts/product-billing/github-actions)，公開程式庫的標準 hosted runner 可免費使用；larger runner 不適用此免費條件。
 
-首次實跑發現 `ubuntu-latest` 已指向 Ubuntu 26.04，固定的 Playwright 1.56.1 不支援該系統，故在安裝步驟停止，尚未讀取 MetaTFT。現在把標準 runner 固定為 Ubuntu 24.04，符合 [Playwright 1.56.1 官方系統需求](https://github.com/microsoft/playwright/blob/v1.56.1/docs/src/intro-js.md#system-requirements)；沒有升級瀏覽器套件或轉用收費 runner。修正仍須以新一輪實跑驗收。
+首次實跑發現 `ubuntu-latest` 已指向 Ubuntu 26.04，固定的 Playwright 1.56.1 不支援該系統。現在把標準 runner 固定為 Ubuntu 24.04，符合 [Playwright 1.56.1 官方系統需求](https://github.com/microsoft/playwright/blob/v1.56.1/docs/src/intro-js.md#system-requirements)，安裝步驟已由真實 runner 通過；沒有升級瀏覽器套件或轉用收費 runner。完整擷取仍須繼續驗收。
 
 每日 UTC 04:30（台北 12:30）只先做日期檢查。以 **2026-12-14 台北日期**為相位，每三天才安裝瀏覽器並實際擷取，例如 12/17、12/20、12/23。這保留既有棋室 **13:34** 匯入時間，在來源資料符合要求時預留執行空間。GitHub 排程可能延後，不能承諾精確準點；棋室的新鮮度檢查仍須獨立通過。手動執行與程式碼 push 可觸發驗收擷取，`data/current.json` 自身的 commit 不會觸發再次擷取。
 
@@ -65,13 +69,13 @@ wholePatchCovered        = exactPatchStart >= conservativeLowerBound
 node --test tests/*.test.mjs
 ```
 
-目前 **38 pass / 0 fail**，另有 **12 個 `.mjs` 語法檢查通過**。測試涵蓋真實 schema 的識別與數值解析、獨立陣容計數按鈕與分母的載入／歧義狀態、Current Patch 載入標籤必須解析為實際補丁、裝備圖框、來源分母、部分持有者名單、重疊列衝突、過渡格位、Seraphine 身分、增幅別名完整效果、跨午夜、精確補丁起點、涵蓋臨界毫秒、12/17 範圍不足、HTTP 403 停止、保留舊檔、三天跨月相位及公開標準 runner 限制。
+目前 **40 pass / 0 fail**，另有 **12 個 `.mjs` 語法檢查通過**。測試涵蓋真實 schema 的識別與數值解析、展開數不等於總筆數、獨立 DOM ID census 的漏列／重複／變動反例、分母載入與歧義狀態、Current Patch 載入標籤必須解析為實際補丁、裝備圖框、來源分母、部分持有者名單、重疊列衝突、過渡格位、Seraphine 身分、增幅別名完整效果、跨午夜、精確補丁起點、涵蓋臨界毫秒、12/17 範圍不足、HTTP 403 停止、保留舊檔、三天跨月相位及公開標準 runner 限制。
 
 這些是純解析、離線輸入與模擬 fetch 的檢查；沒有啟動 Playwright、沒有擷取本輪新統計、沒有觸發 GitHub 或其他外部服務。未安裝瀏覽器依賴也可執行純測試。
 
 ## 尚待完成的實際驗收
 
-1. 公開程式庫已建立；推送 Ubuntu 24.04 相容修正後，使用標準 runner 完成一次完整擷取。
+1. 公開程式庫及標準 Ubuntu 24.04 runner 已可執行；完成獨立 DOM census 與全部來源擷取的實跑驗收。
 2. 來源允許存取且整小補丁範圍仍有效時，取得全部可見列與新鮮證據，成功提交 `data/current.json`。來源拒絕或範圍不足時保留失敗原因，不放寬驗證。
 3. 既有棋室背景流程讀取這份公開產物，通過六表驗證、完成發布，再獨立回讀相同快照與新日期。
 
