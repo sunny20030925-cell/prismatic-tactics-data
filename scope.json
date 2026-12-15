@@ -1,0 +1,14 @@
+{
+  "patch": "19.1c",
+  "queue": "Ranked",
+  "rank": "Emerald+",
+  "window": "Last 7 Days",
+  "timezone": "Asia/Taipei",
+  "coveragePolicy": "Fetch the exact current small-patch start from the fixed public patch URL every run. Require the same visible patch and a date window containing the entire patch under both rolling-day and calendar-day interpretations. Missing or insufficient coverage stops the run.",
+  "patchSource": "https://api-hc.metatft.com/tft-stat-api/patch",
+  "visibleWindowReview": "The attended 2026-12-15 page offered Last 1 through Last 7 Days only. No longer window is assumed or fabricated.",
+  "collectorLocalTime": "12:30",
+  "siteIngestLocalTime": "13:34",
+  "anchorDate": "2026-12-14",
+  "intervalDays": 3
+}

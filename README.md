@@ -1,1 +1,76 @@
-# prismatic-tactics-data
+# 公開 TFT 資料擷取器
+
+這是稜鏡棋室使用的獨立公開資料擷取程式，預定程式庫為 `sunny20030925-cell/prismatic-tactics-data`。目前程式與離線檢查已備妥；尚未完成公開 GitHub runner 擷取與棋室端到端發布驗收，不能把本目錄或綠燈測試當成自動更新已成功。
+
+公開內容限擷取程式、已公開的棋子／裝備／增幅裝置識別字典，以及重新擷取的公開統計。此程式不需要個人戰績、MetaTFT 帳號或棋室寫入密鑰。
+
+## 來源與資料範圍
+
+統計與原站評級只取自 [MetaTFT 公開頁面](https://www.metatft.com/comps) 已渲染的可見 DOM。每輪重新讀取陣容、過渡路線、英雄、道具及增幅裝置；保留頁面全部可見列、原始評級、名單、星數、格位、熱門裝備與熱門持有者順序，不重算或猜測 MetaTFT 的分級公式。神器由棋室從同批完整道具來源派生，不另外混入別批資料。
+
+統計表的已審查範圍是 `Ranked / Emerald+ / 19.1c / Last 7 Days`。增幅裝置是頁面明示的 `Set 19 · MetaTFT Esports Team` 編輯評級，沒有勝率或統計分母；不把它冒充成同範圍的勝率統計。
+
+`requirements.json` 只供識別、分類與效果對照。每輪日期、數值、分母、排名、DOM 獨立筆數及必要的別名 tooltip 都重新觀察。Seraphine 的過渡盤面保留 Indie、Rising Star、Superstar 原始鍵與 trait 證據，泛用最終頭像不被當成確切形態。未知身分、同盤重複實體或新補丁必須先審查，不能拿舊值補齊。
+
+## 整個小補丁的涵蓋證明
+
+唯一不由頁面 DOM 取得的資料是 [MetaTFT 公開小補丁資訊](https://api-hc.metatft.com/tft-stat-api/patch)。開始與完成擷取時，各做一次普通匿名 GET，記錄實際回應中的 `patch`、`b_patch_version`、精確 `start` 與取得時間。兩次補丁及起點必須一致，且與頁面實際顯示的補丁一致。來源拒絕、schema 改變或時間不合法就停止，不用公告日期代替。
+
+2026-12-15 有人操作確認的日期選單只有 `Last 1 Days` 至 `Last 7 Days`；本程式沒有假設可選 14、30 天或 Full Patch。對實際顯示的 `Last N Days`，同時考慮滾動 N 天與包含當天的 N 個日曆日，使用較晚的保守下界：
+
+```text
+rollingLowerBound        = observationTime - N × 24 hours
+latestCalendarLowerBound = observationTime - (N - 1) × 24 hours
+conservativeLowerBound   = max(rollingLowerBound, latestCalendarLowerBound)
+wholePatchCovered        = exactPatchStart >= conservativeLowerBound
+```
+
+每個統計頁面核對實際選擇的條件，完成封裝時再以真實完成時間重新驗算。因此過程中補丁更換、日期跨越台北午夜、或覆蓋有效期剛好到期，都不能發布。
+
+已觀察到的 `19.1c` 精確起點為 `2026-12-09T04:01:30.447Z`。依上述保守證明，Last 7 Days 最晚可在 **2026-12-15 12:01:30.447 台北時間**通過；再晚 1 毫秒就不足以證明涵蓋整個小補丁。**2026-12-17 若仍是 19.1c，必須回報 `WINDOW_COVERAGE_INSUFFICIENT` 並保留最後完整輸出。** 這是來源可選範圍的限制，排程不會自動消除它。若來源改版，`scope.json` 與身分／機制字典也需重新審查；程式不會偷偷選回舊補丁。
+
+`coverage.mjs` 支援實際觀察到的完整補丁標籤供將來審查，但目前設定固定使用已觀察的 Last 7 Days，沒有製造或選擇不存在的選項。
+
+## 完整性與失敗行為
+
+英雄與道具表依 DOM 的獨立總數逐段捲動，按照原始列索引累積；缺列、重複身分、捲動重疊列變動、分母不明或來源條件改變都會停止。Artifact 圖框不當成裝備，特殊道具只有一至四名熱門持有者時保留真實數量。陣容詳情逐列載入，每個已顯示陣容都必須有對應完整路線。增幅裝置的表格與分級清單逐一交叉核對身分、評級、稀有度及獨立筆數。
+
+只有五份原始來源完整、同輪日期與範圍相符後，才原子替換 `data/current.json`。任何失敗都保留原檔位元內容；不重新標記舊快照日期。首次執行失敗時沒有新快照可發布。遇到 HTTP 拒絕、登入、人機驗證或存取限制就停止，不處理 CAPTCHA、不更換代理、不修改指紋或重試來繞過限制。
+
+產物介面為 `schemaVersion: 1`、`collectorVersion: 2`，包含：
+
+- 台北擷取日期、實際開始與完成時間、補丁與明示條件。
+- 五份原始來源 `sources`，以及各來源獨立筆數 `independentCounts`。
+- 以 `JSON.stringify(sources)` 計算的 SHA-256。
+- 開始與完成的公開補丁回應、各頁條件與 DOM 證據、完成時重新計算的涵蓋證明。
+- 固定狀態 `collected-awaiting-site-cross-validation`。
+
+這個狀態表示等待棋室再驗證，並不代表網站已更新。棋室端須重新驗算 hash、日期、新鮮度、補丁範圍、身分及六表完整性，發布後再獨立回讀。
+
+## 排程與免費執行界線
+
+`.github/workflows/refresh.yml` 只允許 **公開 repository + 標準 `ubuntu-latest` GitHub-hosted runner**；若程式庫變成 private，job 在配置 runner 前跳過。不使用 larger runners、付費 API、TinyFish、試用點數、Actions artifact、cache、Packages 或額外付費儲存。依 [GitHub 官方計費說明](https://docs.github.com/en/billing/concepts/product-billing/github-actions)，公開程式庫的標準 hosted runner 可免費使用；larger runner 不適用此免費條件。
+
+每日 UTC 04:30（台北 12:30）只先做日期檢查。以 **2026-12-14 台北日期**為相位，每三天才安裝瀏覽器並實際擷取，例如 12/17、12/20、12/23。這保留既有棋室 **13:34** 匯入時間，在來源資料符合要求時預留執行空間。GitHub 排程可能延後，不能承諾精確準點；棋室的新鮮度檢查仍須獨立通過。手動執行與程式碼 push 可觸發驗收擷取，`data/current.json` 自身的 commit 不會觸發再次擷取。
+
+成果以普通 Git JSON 存在此專用公開程式庫，workflow 只能提交 `data/current.json`。擷取端不保存棋室的寫入授權，不能直接發布棋室。`package.json` 的 `private: true` 只防止誤發 npm 套件；GitHub 程式庫本身必須是 public。
+
+## 已完成的離線驗證
+
+執行方式：
+
+```sh
+node --test tests/*.test.mjs
+```
+
+目前 **35 pass / 0 fail**，另有 **12 個 `.mjs` 語法檢查通過**。測試涵蓋真實 schema 的識別與數值解析、裝備圖框、來源分母、部分持有者名單、重疊列衝突、過渡格位、Seraphine 身分、增幅別名完整效果、跨午夜、精確補丁起點、涵蓋臨界毫秒、12/17 範圍不足、HTTP 403 停止、保留舊檔、三天跨月相位及公開標準 runner 限制。
+
+這些是純解析、離線輸入與模擬 fetch 的檢查；沒有啟動 Playwright、沒有擷取本輪新統計、沒有觸發 GitHub 或其他外部服務。未安裝瀏覽器依賴也可執行純測試。
+
+## 尚待完成的實際驗收
+
+1. 建立並推送到獨立公開程式庫，使用標準 runner 執行一次完整擷取。
+2. 來源允許存取且整小補丁範圍仍有效時，取得全部可見列與新鮮證據，成功提交 `data/current.json`。來源拒絕或範圍不足時保留失敗原因，不放寬驗證。
+3. 既有棋室背景流程讀取這份公開產物，通過六表驗證、完成發布，再獨立回讀相同快照與新日期。
+
+以上實跑完成之前，只能稱為可審查、已通過離線驗證的候選程式。完整小補丁超出來源最大可見時間窗的問題也仍需有實際來源支持的方案；不能宣稱本程式已無條件永久解決自動更新。

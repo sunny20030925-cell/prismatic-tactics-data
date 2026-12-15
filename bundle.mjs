@@ -1,0 +1,76 @@
+import {createHash} from 'node:crypto';
+import {mkdir, writeFile, rename} from 'node:fs/promises';
+import {dirname} from 'node:path';
+import {verifyPatchCoverage, assertSamePatchEvidence, PATCH_SOURCE_URL} from './coverage.mjs';
+
+const KINDS = ['comps', 'paths', 'units', 'items', 'augments'];
+const TAIPEI = 'Asia/Taipei';
+const dateInTaipei = value => new Intl.DateTimeFormat('sv-SE', {timeZone: TAIPEI}).format(new Date(value));
+function ensure(value, code, message) {
+  if (!value) throw Object.assign(new Error(message), {code});
+}
+
+/** Check the independently collected sources before replacing any local output. */
+export function buildEnvelope({sources, counts, evidence, scope, startedAt, finishedAt}) {
+  const start = Date.parse(startedAt), finish = Date.parse(finishedAt);
+  ensure(Number.isFinite(start) && Number.isFinite(finish) && finish >= start, 'BUNDLE_TIME_INVALID', 'Missing or reversed actual run timestamps.');
+  const date = dateInTaipei(start);
+  ensure(date === dateInTaipei(finish) && date === scope.retrievedDate, 'BUNDLE_CROSSED_DATE', 'Capture crossed the Taipei date boundary.');
+  ensure(scope.queue === 'Ranked' && scope.rank === 'Emerald+' && scope.timezone === TAIPEI, 'BUNDLE_SCOPE_INVALID', 'Unexpected reviewed scope.');
+  ensure(evidence?.patchAtStart && evidence?.patchAtFinish, 'BUNDLE_PATCH_EVIDENCE_MISSING', 'This run must read the exact current patch at its start and finish.');
+  assertSamePatchEvidence(evidence.patchAtStart, evidence.patchAtFinish);
+  for (const patch of [evidence.patchAtStart, evidence.patchAtFinish]) {
+    const captured = Date.parse(patch.fetchedAt);
+    ensure(patch.source === PATCH_SOURCE_URL && patch.patch === scope.patch && Number.isFinite(captured) && captured >= start && captured <= finish,
+      'BUNDLE_STALE_PATCH_EVIDENCE', 'Patch evidence was not freshly fetched within this run.');
+  }
+  const finishCoverage = verifyPatchCoverage(scope, scope.window, {patchEvidence:evidence.patchAtFinish, at:new Date(finish)});
+  ensure(KINDS.every(kind => sources[kind]), 'BUNDLE_MISSING_SOURCE', 'All five source captures are required; artifacts are derived later from this item capture.');
+  for (const kind of KINDS) {
+    const raw = sources[kind];
+    const source = 'https://www.metatft.com/' + (kind === 'paths' ? 'comps' : kind);
+    ensure(raw.source === source && raw.patch === scope.patch && raw.retrievedDate === date,
+      'BUNDLE_MIXED_SOURCE', 'Wrong source, patch or date: ' + kind);
+    ensure(Array.isArray(raw.rows) && raw.rows.length, 'BUNDLE_EMPTY_SOURCE', 'Empty source: ' + kind);
+    const rowIds = raw.rows.map(row => String(row.id ?? row[0]).toLowerCase());
+    ensure(rowIds.every(id => id && id !== 'undefined') && new Set(rowIds).size === rowIds.length, 'BUNDLE_DUPLICATE_ROWS', 'Duplicate or missing row identity: ' + kind);
+    if (kind === 'augments') {
+      ensure(raw.scope === 'Set 19 · MetaTFT Esports Team' && raw.idNamespace === 'metatft' && Array.isArray(raw.extra), 'BUNDLE_AUGMENT_SCOPE_INVALID', 'Unreviewed editorial augment scope.');
+    } else {
+      ensure(raw.queue === scope.queue && raw.rank === scope.rank && raw.window === scope.window && raw.timezone === TAIPEI,
+        'BUNDLE_MIXED_FILTERS', 'Mixed queue, rank, window or timezone: ' + kind);
+      verifyPatchCoverage(scope, raw.window, {patchEvidence:evidence.patchAtFinish, at:new Date(finish)});
+      if (kind !== 'paths') {
+        const captured = Date.parse(raw.capturedAt);
+        ensure(typeof raw.capturedAt === 'string' && raw.capturedAt.endsWith('+08:00') && Number.isFinite(captured) && captured >= start && captured <= finish,
+          'BUNDLE_STALE_SOURCE', 'Capture timestamp is outside this run: ' + kind);
+        ensure(Number.isSafeInteger(raw.compsAnalyzed) && raw.compsAnalyzed > 0, 'BUNDLE_DENOMINATOR_MISSING', 'Missing page denominator: ' + kind);
+      }
+    }
+    if (kind !== 'paths') {
+      const actual = raw.rows.length + (kind === 'augments' ? raw.extra.length : 0);
+      ensure(Number.isSafeInteger(counts[kind]) && counts[kind] > 0 && actual === counts[kind], 'BUNDLE_COUNT_MISMATCH', 'Independent row count differs: ' + kind);
+    }
+  }
+  const comps = sources.comps.rows.map(row => String(row[0])).sort();
+  const paths = sources.paths.rows.map(row => String(row.id)).sort();
+  ensure(JSON.stringify(comps) === JSON.stringify(paths), 'BUNDLE_PATH_MISMATCH', 'The path IDs must match this capture’s comp IDs exactly.');
+  ensure(evidence && ['comps', 'units', 'items', 'augments'].every(kind => evidence[kind]), 'BUNDLE_EVIDENCE_MISSING', 'Missing fresh source evidence.');
+  const body = JSON.stringify(sources);
+  return {schemaVersion: 1, collectorVersion: 2, capturedDate: date, patch: scope.patch,
+    scope: {queue: scope.queue, rank: scope.rank, window: scope.window},
+    startedAt: new Date(start).toISOString(), finishedAt: new Date(finish).toISOString(),
+    sha256: createHash('sha256').update(body).digest('hex'), independentCounts: {...counts}, sources, evidence:{...evidence,finishCoverage},
+    publicationStatus: 'collected-awaiting-site-cross-validation',
+    note: 'Artifacts are derived from this exact item capture by the existing site writer. Collection alone does not mean the site was updated.'};
+}
+
+/** Validation happens before opening the output; a failure retains its bytes. */
+export async function saveCapture(input, destination) {
+  const envelope = buildEnvelope(input);
+  await mkdir(dirname(destination), {recursive: true});
+  const temporary = destination + '.tmp';
+  await writeFile(temporary, JSON.stringify(envelope));
+  await rename(temporary, destination);
+  return envelope;
+}

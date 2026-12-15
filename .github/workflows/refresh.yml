@@ -1,0 +1,58 @@
+name: Collect public TFT data
+on:
+  push:
+    branches: [main]
+    paths:
+      - '*.mjs'
+      - 'scope.json'
+      - 'requirements.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tests/**'
+      - '.github/workflows/refresh.yml'
+  workflow_dispatch:
+  schedule:
+    # Daily lightweight date gate; actual capture is every third Taipei date.
+    # 04:30 UTC = 12:30 Taipei, before the existing 13:34 site ingestion task.
+    - cron: '30 4 * * *'
+permissions:
+  contents: write
+concurrency:
+  group: public-tft-capture
+  cancel-in-progress: false
+jobs:
+  collect:
+    # Evaluated before assigning a runner. Private repositories must never run this job.
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the existing three-day calendar
+        id: cadence
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: node cadence.mjs
+      - uses: actions/setup-node@v4
+        if: steps.cadence.outputs.due == 'true'
+        with:
+          node-version: '22'
+      - name: Install public browser package
+        if: steps.cadence.outputs.due == 'true'
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Read public rendered source
+        if: steps.cadence.outputs.due == 'true'
+        run: |
+          npm test
+          npm run collect
+      - name: Save only the complete public capture
+        if: steps.cadence.outputs.due == 'true'
+        run: |
+          git add data/current.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Refresh complete public TFT source data'
+          git push
