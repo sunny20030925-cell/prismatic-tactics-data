@@ -1,6 +1,6 @@
 # 公開 TFT 資料擷取器
 
-這是稜鏡棋室使用的獨立公開資料擷取程式，程式庫為 `sunny20030925-cell/prismatic-tactics-data`。目前程式與離線檢查已備妥，GitHub runner 已通過瀏覽器安裝與來源條件選擇；尚未完成公開來源完整擷取與棋室端到端發布驗收，不能把本目錄或綠燈測試當成自動更新已成功。
+這是稜鏡棋室使用的獨立公開資料擷取程式，程式庫為 `sunny20030925-cell/prismatic-tactics-data`。標準公開 GitHub runner 已在 **2026-12-15 08:45 台北時間**首次完成全部公開來源擷取並提交 `data/current.json`；同批資料於 **08:48** 通過棋室六表驗證、正式發布及指定批次的獨立回讀。實際證據記錄在本頁下方，之後每輪仍須通過相同來源與完整性檢查。
 
 公開內容限擷取程式、已公開的棋子／裝備／增幅裝置識別字典，以及重新擷取的公開統計。此程式不需要個人戰績、MetaTFT 帳號或棋室寫入密鑰。
 
@@ -55,7 +55,7 @@ wholePatchCovered        = exactPatchStart >= conservativeLowerBound
 
 `.github/workflows/refresh.yml` 只允許 **公開 repository + 標準 `ubuntu-24.04` GitHub-hosted runner**；若程式庫變成 private，job 在配置 runner 前跳過。不使用 larger runners、付費 API、TinyFish、試用點數、Actions artifact、cache、Packages 或額外付費儲存。依 [GitHub 官方計費說明](https://docs.github.com/en/billing/concepts/product-billing/github-actions)，公開程式庫的標準 hosted runner 可免費使用；larger runner 不適用此免費條件。
 
-首次實跑發現 `ubuntu-latest` 已指向 Ubuntu 26.04，固定的 Playwright 1.56.1 不支援該系統。現在把標準 runner 固定為 Ubuntu 24.04，符合 [Playwright 1.56.1 官方系統需求](https://github.com/microsoft/playwright/blob/v1.56.1/docs/src/intro-js.md#system-requirements)，安裝步驟已由真實 runner 通過；沒有升級瀏覽器套件或轉用收費 runner。完整擷取仍須繼續驗收。
+首次實跑發現 `ubuntu-latest` 已指向 Ubuntu 26.04，固定的 Playwright 1.56.1 不支援該系統。現在把標準 runner 固定為 Ubuntu 24.04，符合 [Playwright 1.56.1 官方系統需求](https://github.com/microsoft/playwright/blob/v1.56.1/docs/src/intro-js.md#system-requirements)，安裝與完整擷取均已由真實 runner 通過；沒有升級瀏覽器套件或轉用收費 runner。
 
 每日 UTC 04:30（台北 12:30）只先做日期檢查。以 **2026-12-14 台北日期**為相位，每三天才安裝瀏覽器並實際擷取，例如 12/17、12/20、12/23。這保留既有棋室 **13:34** 匯入時間，在來源資料符合要求時預留執行空間。GitHub 排程可能延後，不能承諾精確準點；棋室的新鮮度檢查仍須獨立通過。手動執行與程式碼 push 可觸發驗收擷取，`data/current.json` 自身的 commit 不會觸發再次擷取。
 
@@ -69,14 +69,30 @@ wholePatchCovered        = exactPatchStart >= conservativeLowerBound
 node --test tests/*.test.mjs
 ```
 
-目前 collector 有 **41 個純測試通過**，另有 **12 個 `.mjs` 語法檢查通過**。測試涵蓋真實 schema 的識別與數值解析、展開數不等於總筆數、獨立 DOM ID census 的漏列／重複／變動反例、分母載入與歧義狀態、Current Patch 載入標籤必須解析為實際補丁、五個互相獨立且未啟用篩選的道具分類、裝備圖框、來源分母、部分持有者名單、重疊列衝突、過渡格位、Seraphine 身分、增幅別名完整效果、跨午夜、精確補丁起點、涵蓋臨界毫秒、12/17 範圍不足、HTTP 403 停止、保留舊檔、三天跨月相位及公開標準 runner 限制。
+目前完整測試為 **49 個通過、0 個失敗**，包含 collector 的 41 個與原生匯入橋接的 8 個；collector 另有 12 個 `.mjs` 語法檢查通過。測試涵蓋真實 schema 的識別與數值解析、展開數不等於總筆數、獨立 DOM ID census 的漏列／重複／變動反例、分母載入與歧義狀態、Current Patch 載入標籤必須解析為實際補丁、五個互相獨立且未啟用篩選的道具分類、裝備圖框、來源分母、部分持有者名單、重疊列衝突、過渡格位、Seraphine 身分、增幅別名完整效果、跨午夜、精確補丁起點、涵蓋臨界毫秒、12/17 範圍不足、HTTP 403 停止、保留舊檔、三天跨月相位及公開標準 runner 限制。橋接另驗證 Unicode SHA-256、僅讀一次來源、完整六表順序、新鮮度、原生工具錯誤與發布後回讀，拒絕把 ready 或舊 run 當成新成功。
 
 這些是純解析、離線輸入與模擬 fetch 的檢查；沒有啟動 Playwright、沒有擷取本輪新統計、沒有觸發 GitHub 或其他外部服務。未安裝瀏覽器依賴也可執行純測試。
 
-## 尚待完成的實際驗收
+## 實際擷取驗收與匯入邊界
 
-1. 公開程式庫及標準 Ubuntu 24.04 runner 已可執行；完成獨立 DOM census 與全部來源擷取的實跑驗收。
-2. 來源允許存取且整小補丁範圍仍有效時，取得全部可見列與新鮮證據，成功提交 `data/current.json`。來源拒絕或範圍不足時保留失敗原因，不放寬驗證。
-3. 既有棋室背景流程讀取這份公開產物，通過六表驗證、完成發布，再獨立回讀相同快照與新日期。
+[首次完整成功的 Actions run](https://github.com/sunny20030925-cell/prismatic-tactics-data/actions/runs/49431767510) 使用標準 Ubuntu 24.04 runner，41 個純測試、公開 DOM 擷取及 Git 提交步驟均成功。實際擷取從 `2026-12-15T08:44:29.786+08:00` 到 `2026-12-15T08:45:45.304+08:00`，產出 [不可變的原始快照](https://github.com/sunny20030925-cell/prismatic-tactics-data/blob/0b4689537122b26406273efebc350623aad4e208/data/current.json)。
 
-以上實跑完成之前，只能稱為可審查、已通過離線驗證的候選程式。完整小補丁超出來源最大可見時間窗的問題也仍需有實際來源支持的方案；不能宣稱本程式已無條件永久解決自動更新。
+| 來源 | 筆數 |
+| --- | ---: |
+| 陣容 | 43 |
+| 過渡路線 | 43 |
+| 英雄 | 94 |
+| 道具 | 146 |
+| 增幅裝置 | 360 |
+
+開始與結束 DOM census、實際陣容與路線 ID 集合已獨立回讀核對，展開數 43、過渡盤面 172。`JSON.stringify(sources)` 的 SHA-256 重新計算後相同：`6c47bbb23116121f8f7650a78abf5c476b8e5789d859400405d966c91db13bbc`。整小補丁涵蓋證明也已以真實完成時間重算核對。此成功沒有更改 capture 日期或填入先前統計。
+
+同一份 GitHub 產物經 `native-ingest.cjs` 於 `2026-12-15T08:48:05.733+08:00` 正式發布，回讀批次為 `r_5d64c0417b80b171fb18618b9d8f1590a5c192a5`，快照為 `s_f8cffcd9f53bb98659b323bebe391102d6cfaf52`。六表均 complete、missing 為空、沒有 error 或 fallback；正式資料指向同一 run 與 snapshot，43／94／146／360 筆、172 個過渡盤面、32 件神器及各自分母全部相符。可在 [正式棋室](https://prismatic-tactics-board.hushedarmadillo8.chatgpt.site/) 查看。
+
+## 原生連接匯入
+
+`native-ingest.cjs` 不使用 Node、檔案系統、HTTP 或瀏覽器；由既有 ChatGPT GitHub 與棋室連接執行。背景任務固定載入已審查的 commit 與 blob SHA，不能從可變的 main 載入執行程式。模組只讀一次 `main/data/current.json`，驗證公開庫、真實同日且兩小時內來源、SHA-256、完整 DOM census、分母與整補丁涵蓋證據，再循序提交五份原始表，從同批 items 派生 artifacts，最後發布並回讀確切 run。
+
+入口為 `runNativeIngest({tools, onProgress})`，正式執行不傳測試時鐘。`published` 是本輪發布，`unchanged` 是新抓資料通過檢查但內容未變，`already_current` 是同份 capture 已處理；後兩者不重寫舊快照的顯示日期。例行執行不需 `gh auth login`、使用者電腦、瀏覽器擴充或公開的棋室寫入密鑰，也不需重新部署網站。這條路徑使用棋室既有 stage_source 模式，未啟用 `PUBLIC_CAPTURE_URL`。
+
+每輪仍須實際來源允許存取且整小補丁範圍有效；來源拒絕、補丁超出已審查模型或範圍不足時保留最後完整快照與具體失敗原因。完整小補丁超出來源最大可見時間窗的限制仍存在，不能因這次端到端成功就宣稱無條件永久可更新。尚未發生的未來排程，也不當成已執行的驗收結果。

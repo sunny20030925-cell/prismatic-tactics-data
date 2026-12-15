@@ -1,0 +1,307 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {runInNewContext} from 'node:vm';
+
+const code = await readFile(new URL('../native-ingest.cjs', import.meta.url), 'utf8');
+const moduleObject = {exports: {}};
+// The production functions isolate has neither Node dependencies nor a
+// guaranteed Web Crypto/TextEncoder. Exercise that exact absence here.
+runInNewContext(code, {module: moduleObject, exports: moduleObject.exports,
+  crypto: undefined, TextEncoder: undefined, Buffer: undefined, require: undefined, fetch: undefined});
+const {validateEnvelope, runNativeIngest} = moduleObject.exports;
+const HASH = text => createHash('sha256').update(text, 'utf8').digest('hex');
+const copy = value => JSON.parse(JSON.stringify(value));
+const REPO = 'sunny20030925-cell/prismatic-tactics-data';
+const CAPTURE_URL = 'https://raw.githubusercontent.com/' + REPO + '/refs/heads/main/data/current.json';
+const NOW = Date.parse('2026-12-15T01:21:00.000Z');
+const OLD_SNAPSHOT = 's_' + '0'.repeat(40);
+const NEW_SNAPSHOT = 's_' + '1'.repeat(40);
+const BLOB = '2'.repeat(40);
+const KINDS = ['comps', 'paths', 'units', 'items', 'artifacts', 'augments'];
+const NAMES = Object.fromEntries(['get_repo', 'fetch_file'].map(name => [name, 'mcp__codex_apps__github_' + name])
+  .concat(['read_source_requirements', 'start_refresh', 'stage_source', 'continue_refresh', 'finalize_refresh', 'read_refresh_status']
+    .map(name => [name, 'mcp__codex_apps__s19_' + name])));
+const taipei = milliseconds => new Date(milliseconds + 28800000).toISOString().replace('Z', '+08:00');
+
+function rehash(envelope) {
+  envelope.sha256 = HASH(JSON.stringify(envelope.sources));
+  return envelope;
+}
+
+function fixture() {
+  const common = {patch: '19.1c', retrievedDate: '2026-12-15', timezone: 'Asia/Taipei', queue: 'Ranked', rank: 'Emerald+', window: 'Last 7 Days'};
+  const unitKeys = ['rakan19', 'annie19', 'ashe19', 'camille19', 'elise19', 'gnar19', 'katarina19'];
+  const unitIds = unitKeys.map(key => 'da_' + key);
+  const team = unitIds.map(id => [id, 2, 'DA_AdaptiveHelm']);
+  const compIds = ['430010', '430012'];
+  const captureAt = minute => taipei(Date.parse('2026-12-15T01:00:00.000Z') + minute * 60000);
+  const sources = {
+    comps: {...common, source: 'https://www.metatft.com/comps', capturedAt: captureAt(5), compsAnalyzed: 10000,
+      rows: compIds.map(id => [id, '稜鏡 🎵 Seraphine', 'S', 'lvl 7|Medium', 'DA_Test:2', copy(team), '4.25', '0.7', '15%', '52%'])},
+    paths: {...common, source: 'https://www.metatft.com/comps', rows: compIds.map(id => ({id,
+      early: [4, 5, 6, 7].map(level => [unitKeys.slice(0, level), '52% Round Win Rate']),
+      levelling: [4, 5, 6, 7, 8].map(level => ['Lvl ' + level, '3-2', '0']), positions: unitKeys.map((key, index) => [key, index])}))},
+    units: {...common, source: 'https://www.metatft.com/units', capturedAt: captureAt(8), compsAnalyzed: 12000,
+      rows: unitIds.map(id => [id, 'A', 4.4, 14, 1200, 10, ['DA_AdaptiveHelm']])},
+    items: {...common, source: 'https://www.metatft.com/items', capturedAt: captureAt(10), compsAnalyzed: 11000,
+      rows: [{id: 'DA_AdaptiveHelm', name: '適性神盔', kind: 'item', base: null, tier: 'S', avgPlace: 4.2, winRate: 15, games: 1100, pickRate: 10, holders: unitIds},
+        {id: 'DA_InfinityForce', name: '無盡之力', kind: 'artifact', base: null, tier: 'A', avgPlace: 4.3, winRate: 14, games: 550, pickRate: 5, holders: unitIds}]},
+    augments: {source: 'https://www.metatft.com/augments', patch: common.patch, retrievedDate: common.retrievedDate,
+      scope: 'Set 19 · MetaTFT Esports Team', idNamespace: 'metatft', rows: [['da_vipaccessii', 'S'], ['da_threefourtime', 'A']],
+      extra: [['Component Buffet', '散裝自助餐', 'A銀', '裝備']],
+      identityChecks: [{sourceId: 'da_vipaccessii', name: 'Blind Box II', rarity: '金', effect: 'Gain a random Prismatic Augment, but lose 8 gold.'}]},
+  };
+  const start = '2026-12-15T01:00:00.000Z', finish = '2026-12-15T01:20:00.000Z';
+  const patchStart = '2026-12-09T04:01:30.447Z';
+  const patch = fetchedAt => ({source: 'https://api-hc.metatft.com/tft-stat-api/patch', patch: common.patch, startedAt: patchStart, fetchedAt,
+    metadata: {patch: '19.1', b_patch_version: 'c', start: patchStart}});
+  const census = minute => ({countMethod: 'rendered-row-id-census', sourceIds: [...compIds], independentCount: 2,
+    passes: 2, stablePasses: 2, loadedTitles: 2, pageEnd: {scrollY: 1000, viewport: 800, height: 1800}, capturedAt: captureAt(minute)});
+  const evidence = {
+    patchAtStart: patch('2026-12-15T01:00:01.000Z'), patchAtFinish: patch('2026-12-15T01:19:59.000Z'),
+    comps: {header: {denominator: 10000, filters: ['Ranked', common.patch, common.window, 'Emerald +'], independentCount: 2, countMethod: 'rendered-row-id-census'},
+      countMethod: 'rendered-row-id-census', sourceIds: [...compIds], censusAtStart: census(1), censusAtFinish: census(4), expanded: 2, earlyBoards: 8},
+    units: {header: {denominator: 12000, count: 7}, independentObservedCount: 7},
+    items: {header: {denominator: 11000, count: 2}, independentObservedCount: 2},
+    augments: {capturedAt: captureAt(13), independentCounts: {tierList: {count: 3}, table: {count: 3}, finalTable: 3},
+      identityChecks: copy(sources.augments.identityChecks)},
+    coverage: {comps: {visible: true}, units: {visible: true}, items: {visible: true}},
+  };
+  const rolling = Date.parse(finish) - 7 * 86400000, calendar = Date.parse(finish) - 6 * 86400000;
+  evidence.finishCoverage = {method: 'exact-patch-start-with-conservative-day-bound', patch: common.patch, window: common.window,
+    patchSource: evidence.patchAtFinish.source, patchStartedAt: patchStart, patchFetchedAt: evidence.patchAtFinish.fetchedAt, verifiedAt: finish, days: 7,
+    rollingLowerBound: new Date(rolling).toISOString(), latestCalendarLowerBound: new Date(calendar).toISOString(),
+    conservativeLowerBound: new Date(calendar).toISOString(), marginMs: Date.parse(patchStart) - calendar};
+  return rehash({schemaVersion: 1, collectorVersion: 2, publicationStatus: 'collected-awaiting-site-cross-validation',
+    capturedDate: common.retrievedDate, patch: common.patch, scope: {queue: common.queue, rank: common.rank, window: common.window},
+    startedAt: start, finishedAt: finish, independentCounts: {comps: 2, units: 7, items: 2, augments: 3}, sources, evidence});
+}
+
+function mockTools(envelope, options = {}) {
+  let clock = NOW, run = null, lastFetch = null;
+  const calls = [], stored = {}, original = copy(envelope), counts = [2, 7, 2, 3];
+  let pointer = options.bundled ? 'bundled-1234567890abcdef' : OLD_SNAPSHOT;
+  let data = {snapshotId: pointer, patch: original.patch, observedAt: '2026-12-14', capturedAt: '2026-12-14T09:05:00.000+08:00',
+    scope: 'Ranked / Emerald+ / Last 7 Days', counts, artifacts: 1, denominators: {comps: 10000, units: 12000, items: 11000}, runId: 'r_' + '9'.repeat(40)};
+  const complete = kind => {
+    const source = original.sources[kind === 'artifacts' ? 'items' : kind];
+    return {status: 'complete', observed_count: kind === 'paths' ? 2 : kind === 'artifacts' ? 1 : original.independentCounts[kind],
+      captured_at: source.capturedAt || source.retrievedDate, attempts: 1};
+  };
+  const wrapper = value => {
+    if (options.wrap === 'text') return {content: [{type: 'text', text: JSON.stringify({result: {structuredContent: value}})}]};
+    return {structuredContent: {structuredContent: copy(value)}};
+  };
+  const tools = {};
+  function tool(name, implementation) {
+    tools[NAMES[name]] = async args => {
+      calls.push({name, args: copy(args)});
+      if (options.fail === name || options.fail === name + ':' + args.kind) return {structuredContent: {isError: true, error: {code: 'SOURCE_BLOCKED', message: 'fixture native failure'}}};
+      const value = await implementation(args);
+      return wrapper(value);
+    };
+  }
+  tool('get_repo', () => ({repository_full_name: REPO, owner: {login: 'sunny20030925-cell'}, name: 'prismatic-tactics-data',
+    default_branch: 'main', visibility: options.private ? 'private' : 'public'}));
+  tool('fetch_file', () => ({content: options.content === undefined ? JSON.stringify(original) : options.content, encoding: 'utf-8', sha: BLOB,
+    display_url: 'https://github.com/' + REPO + '/blob/main/data/current.json', ...(options.file || {})}));
+  tool('read_source_requirements', () => ({supported_patch: options.supportedPatch || '19.1c', capture_date: '2026-12-15', timezone: 'Asia/Taipei',
+    queue: 'Ranked', rank: 'Emerald+', source_mode: options.mode || 'connected-cloud-browser'}));
+  tool('start_refresh', ({request_id}) => {
+    if (run) return run;
+    run = {run_id: 'r_' + HASH(request_id).slice(0, 40), status: 'collecting', started_at: new Date(clock).toISOString(),
+      source_mode: options.startMode || 'connected-cloud-browser', snapshot_id: null, completed_at: null, error: null,
+      sources: Object.fromEntries(KINDS.map(kind => [kind, {status: 'pending', observed_count: null, captured_at: null}])), missing: [...KINDS]};
+    if (options.wrongRun) run.run_id = 'r_' + 'f'.repeat(40);
+    if (options.already) {
+      run.status = 'published'; run.sources = Object.fromEntries(KINDS.map(kind => [kind, complete(kind)])); run.missing = [];
+      run.completed_at = new Date(Date.parse(original.finishedAt) + 1000).toISOString(); run.snapshot_id = NEW_SNAPSHOT;
+      pointer = NEW_SNAPSHOT; lastFetch = run.completed_at;
+      data = {...data, snapshotId: pointer, runId: run.run_id, observedAt: original.capturedDate, capturedAt: original.sources.comps.capturedAt};
+    }
+    return run;
+  });
+  tool('stage_source', ({kind, raw}) => {
+    stored[kind] = copy(raw); run.sources[kind] = complete(kind);
+    run.missing = KINDS.filter(key => run.sources[key].status !== 'complete'); run.status = run.missing.length ? 'collecting' : 'ready';
+    if (options.wrongCount === kind) run.sources[kind].observed_count++;
+    return run;
+  });
+  tool('continue_refresh', ({kind}) => {
+    assert.equal(kind, 'artifacts'); assert(stored.items);
+    stored.artifacts = {derivedFrom: 'items', rows: stored.items.rows.filter(row => row.kind === 'artifact'), collectorEvidence: copy(stored.items.collectorEvidence)};
+    run.sources.artifacts = complete('artifacts'); run.missing = []; run.status = 'ready'; return run;
+  });
+  tool('finalize_refresh', () => {
+    if (options.finalReady) return run;
+    run.status = options.unchanged ? 'unchanged' : 'published'; run.completed_at = new Date(clock).toISOString(); lastFetch = run.completed_at;
+    if (options.oldCompletion) run.completed_at = new Date(clock - 1000).toISOString();
+    if (!options.unchanged) {
+      pointer = NEW_SNAPSHOT;
+      data = {...data, snapshotId: pointer, runId: run.run_id, observedAt: original.capturedDate, capturedAt: original.sources.comps.capturedAt};
+    }
+    run.snapshot_id = pointer; return run;
+  });
+  tool('read_refresh_status', ({run_id}) => {
+    assert.equal(run_id, run.run_id);
+    const result = {status: run.status, run, data, fallback: null, last_successful_fetch_at: lastFetch, using_bundled_snapshot: options.bundled || false};
+    return options.readback ? options.readback(copy(result)) : result;
+  });
+  return {tools, calls, stored, now: () => clock, setTime: value => { clock = value; }, pointer: () => pointer};
+}
+
+test('pure SHA-256 matches Node crypto for Unicode, padding boundaries, and large JSON without host crypto', () => {
+  assert.deepEqual(Object.keys(moduleObject.exports).sort(), ['runNativeIngest', 'validateEnvelope']);
+  const base = fixture(); base.sources.comps.notes = '';
+  const baseBytes = Buffer.byteLength(JSON.stringify(base.sources), 'utf8');
+  const paddingCases = [55, 56, 63, 0, 1].map(remainder => 'a'.repeat((remainder - baseBytes % 64 + 64) % 64));
+  for (const text of ['', ...paddingCases,
+    '繁體中文 🎵 🀄 e\u0301 é \u0000 \ud800 \udfff', '稜鏡🎵é'.repeat(40000)]) {
+    const envelope = fixture(); envelope.sources.comps.notes = text; rehash(envelope);
+    const result = validateEnvelope(envelope, {now: NOW, supportedPatch: '19.1c'});
+    assert.equal(result.sha256, HASH(JSON.stringify(envelope.sources)));
+  }
+  const corrupt = fixture(); corrupt.sources.comps.rows[0][1] += ' altered';
+  assert.throws(() => validateEnvelope(corrupt, {now: NOW, supportedPatch: '19.1c'}), {code: 'COLLECTOR_HASH_MISMATCH'});
+});
+
+test('one GitHub capture feeds five native stages, the same-item artifact derivation, finalize, and exact run readback', async () => {
+  const envelope = fixture(), untouched = JSON.stringify(envelope), mock = mockTools(envelope, {wrap: 'text'}), events = [];
+  const result = await runNativeIngest({...mock, onProgress: event => events.push(copy(event))});
+  assert.equal(result.status, 'published'); assert.equal(result.new_capture, true); assert.equal(result.currentBlobSHA, BLOB);
+  assert.equal(mock.calls.filter(call => call.name === 'fetch_file').length, 1);
+  assert.deepEqual(mock.calls.map(call => call.name), ['get_repo', 'fetch_file', 'read_source_requirements', 'start_refresh',
+    'stage_source', 'stage_source', 'stage_source', 'stage_source', 'stage_source', 'continue_refresh', 'finalize_refresh', 'read_refresh_status']);
+  assert.deepEqual(mock.calls[1].args, {repository_full_name: REPO, path: 'data/current.json', ref: 'main', encoding: 'utf-8'});
+  assert.deepEqual(mock.calls.filter(call => call.name === 'stage_source').map(call => call.args.kind), ['comps', 'paths', 'units', 'items', 'augments']);
+  assert.deepEqual(Object.keys(mock.stored).sort(), [...KINDS].sort());
+  for (const kind of ['comps', 'paths', 'units', 'items', 'augments']) {
+    const raw = mock.stored[kind], proof = raw.collectorEvidence;
+    assert.equal(raw.capturedAt, envelope.sources[kind].capturedAt); assert.equal(raw.retrievedDate, envelope.sources[kind].retrievedDate);
+    assert.equal(proof.sha256, envelope.sha256); assert.equal(proof.currentBlobSHA, BLOB); assert.equal(proof.url, CAPTURE_URL);
+    assert.equal(proof.fetchedAt, new Date(NOW).toISOString()); assert.equal(proof.collectorStartedAt, envelope.startedAt);
+    assert.equal(proof.collectorFinishedAt, envelope.finishedAt); assert.deepEqual(proof.evidence, envelope.evidence);
+    assert.deepEqual(proof.independentCounts, envelope.independentCounts); assert.equal(proof.sources, undefined);
+  }
+  assert.equal(mock.stored.augments.idNamespace, 'metatft'); assert.equal(mock.stored.augments.rows[0][0], 'da_vipaccessii');
+  assert.deepEqual(mock.stored.augments.identityChecks, envelope.sources.augments.identityChecks);
+  assert.deepEqual(mock.stored.artifacts.collectorEvidence, mock.stored.items.collectorEvidence);
+  assert.equal(mock.calls.at(-1).args.run_id, result.run_id); assert.equal(events.at(-1).phase, 'verified_complete');
+  assert.equal(JSON.stringify(envelope), untouched);
+});
+
+test('fresh unchanged preserves the previous snapshot date and also accepts a bundled baseline', async () => {
+  for (const bundled of [false, true]) {
+    const mock = mockTools(fixture(), {unchanged: true, bundled});
+    const result = await runNativeIngest(mock);
+    assert.equal(result.status, 'unchanged'); assert.equal(result.new_capture, true);
+    assert.equal(result.readback.data.observedAt, '2026-12-14');
+    assert.equal(mock.pointer(), bundled ? 'bundled-1234567890abcdef' : OLD_SNAPSHOT);
+    assert.equal(result.readback.run.sources.comps.captured_at, fixture().sources.comps.capturedAt);
+  }
+});
+
+test('an existing published capture is already_current, never restaged or given a new capture date', async () => {
+  const mock = mockTools(fixture(), {already: true});
+  const result = await runNativeIngest(mock);
+  assert.equal(result.status, 'already_current'); assert.equal(result.new_capture, false);
+  assert.equal(result.readback.run.completed_at, '2026-12-15T01:20:01.000Z');
+  assert.deepEqual(mock.calls.map(call => call.name), ['get_repo', 'fetch_file', 'read_source_requirements', 'start_refresh', 'read_refresh_status']);
+  assert.equal(result.collectorStartedAt, fixture().startedAt);
+});
+
+test('schema, scope, real timestamps, census, denominators, and exact patch coverage fail closed', () => {
+  const cases = [
+    ['schema', e => { e.collectorVersion = 1; }, 'COLLECTOR_SCHEMA_INVALID'],
+    ['publication', e => { e.publicationStatus = 'published'; }, 'COLLECTOR_SCHEMA_INVALID'],
+    ['stale start', e => { e.startedAt = '2026-12-14T23:20:59.999Z'; }, 'COLLECTOR_STALE_CAPTURE'],
+    ['future finish', e => { e.finishedAt = '2026-12-15T01:22:00.000Z'; }, 'COLLECTOR_STALE_CAPTURE'],
+    ['date relabel', e => { e.capturedDate = '2026-12-14'; }, 'COLLECTOR_WRONG_DATE'],
+    ['old raw time', e => { e.sources.units.capturedAt = '2026-12-14T09:08:00.000+08:00'; }, 'COLLECTOR_SOURCE_TIME_INVALID'],
+    ['mixed window', e => { e.sources.items.window = 'Last 3 Days'; }, 'COLLECTOR_WRONG_SCOPE'],
+    ['canonical aliases', e => { e.sources.augments.idNamespace = 'canonical'; }, 'COLLECTOR_WRONG_SCOPE'],
+    ['missing source', e => { delete e.sources.items; }, 'COLLECTOR_INCOMPLETE'],
+    ['duplicate units', e => { e.sources.units.rows[1][0] = e.sources.units.rows[0][0]; }, 'COLLECTOR_SOURCE_INVALID'],
+    ['independent count', e => { e.independentCounts.units = 6; }, 'COLLECTOR_COUNT_MISMATCH'],
+    ['denominator', e => { e.evidence.items.header.denominator++; }, 'COLLECTOR_DENOMINATOR_INVALID'],
+    ['old expanded-count claim', e => { delete e.evidence.comps.censusAtStart; }, 'COLLECTOR_CENSUS_INVALID'],
+    ['missing census ID', e => { e.evidence.comps.censusAtFinish.sourceIds.pop(); }, 'COLLECTOR_CENSUS_INVALID'],
+    ['unstable census', e => { e.evidence.comps.censusAtStart.stablePasses = 1; }, 'COLLECTOR_CENSUS_INVALID'],
+    ['not at bottom', e => { e.evidence.comps.censusAtFinish.pageEnd.scrollY = 0; }, 'COLLECTOR_CENSUS_INVALID'],
+    ['different path', e => { e.sources.paths.rows[1].id = '430099'; }, 'COLLECTOR_PATH_MISMATCH'],
+    ['incomplete early board', e => { e.sources.paths.rows[0].early[3][0].pop(); }, 'COLLECTOR_PATH_INCOMPLETE'],
+    ['duplicate cell', e => { e.sources.paths.rows[0].positions[1][1] = 0; }, 'COLLECTOR_PATH_INCOMPLETE'],
+    ['augment second view', e => { e.evidence.augments.independentCounts.table.count++; }, 'COLLECTOR_COUNT_MISMATCH'],
+    ['stale patch evidence', e => { e.evidence.patchAtStart.fetchedAt = '2026-12-14T00:00:00.000Z'; }, 'COLLECTOR_PATCH_EVIDENCE_INVALID'],
+    ['patch switched', e => { e.evidence.patchAtFinish.metadata.b_patch_version = 'd'; }, 'COLLECTOR_PATCH_EVIDENCE_INVALID'],
+    ['coverage fabrication', e => { e.evidence.finishCoverage.marginMs++; }, 'COLLECTOR_COVERAGE_INVALID'],
+    ['invalid calendar date', e => { e.evidence.patchAtStart.metadata.start = '2026-11-31T04:01:30.447Z'; }, 'COLLECTOR_PATCH_EVIDENCE_INVALID'],
+  ];
+  for (const [name, change, expected] of cases) {
+    const envelope = fixture(); change(envelope); rehash(envelope);
+    assert.throws(() => validateEnvelope(envelope, {now: NOW, supportedPatch: '19.1c'}), error => error.code === expected, name);
+  }
+  const boundary = fixture();
+  boundary.finishedAt = '2026-12-15T04:01:30.448Z'; boundary.startedAt = '2026-12-15T03:00:00.000Z';
+  boundary.evidence.patchAtStart.fetchedAt = '2026-12-15T03:00:00.001Z'; boundary.evidence.patchAtFinish.fetchedAt = boundary.finishedAt;
+  assert.throws(() => validateEnvelope(boundary, {now: '2026-12-15T04:01:30.448Z', supportedPatch: '19.1c'}), {code: 'COLLECTOR_COVERAGE_INSUFFICIENT'});
+});
+
+test('a ready run that ages beyond two hours cannot finalize or replace the old pointer', async () => {
+  const envelope = fixture(), mock = mockTools(envelope);
+  await assert.rejects(runNativeIngest({...mock, onProgress: event => {
+    if (event.phase === 'ready') mock.setTime(Date.parse(envelope.startedAt) + 2 * 60 * 60 * 1000 + 1);
+  }}), {code: 'COLLECTOR_STALE_CAPTURE'});
+  assert.equal(mock.calls.filter(call => call.name === 'fetch_file').length, 1);
+  assert.equal(mock.calls.some(call => call.name === 'finalize_refresh'), false); assert.equal(mock.pointer(), OLD_SNAPSHOT);
+});
+
+test('private repositories, missing or malformed files, wrong runs, and native errors stop without retry', async () => {
+  const cases = [
+    [{private: true}, 'NATIVE_REPOSITORY_NOT_PUBLIC'],
+    [{content: '{truncated'}, 'COLLECTOR_JSON_INVALID'],
+    [{content: ' '.repeat(2 * 1024 * 1024 + 1)}, 'COLLECTOR_TOO_LARGE'],
+    [{file: {git_lfs_pointer: true}}, 'NATIVE_CAPTURE_INVALID'],
+    [{file: {sha: ''}}, 'NATIVE_CAPTURE_INVALID'],
+    [{supportedPatch: '19.1d'}, 'COLLECTOR_WRONG_SCOPE'],
+    [{mode: 'public-collector'}, 'NATIVE_SOURCE_MODE_CONFLICT'],
+    [{startMode: 'public-collector'}, 'NATIVE_SOURCE_MODE_CONFLICT'],
+    [{wrongRun: true}, 'NATIVE_RUN_MISMATCH'],
+    [{wrongCount: 'units'}, 'NATIVE_SOURCE_MISMATCH'],
+    [{fail: 'fetch_file'}, 'NATIVE_TOOL_ERROR'],
+    [{fail: 'stage_source:units'}, 'NATIVE_TOOL_ERROR'],
+    [{fail: 'continue_refresh'}, 'NATIVE_TOOL_ERROR'],
+    [{fail: 'finalize_refresh'}, 'NATIVE_TOOL_ERROR'],
+  ];
+  for (const [options, expected] of cases) {
+    const mock = mockTools(fixture(), options);
+    await assert.rejects(runNativeIngest(mock), error => error.code === expected, JSON.stringify(options).slice(0, 100));
+    assert(mock.calls.filter(call => call.name === 'fetch_file').length <= 1); assert.equal(mock.pointer(), OLD_SNAPSHOT);
+    if (options.fail) {
+      const [name, kind] = options.fail.split(':');
+      assert.equal(mock.calls.at(-1).name, name);
+      if (kind) assert.equal(mock.calls.at(-1).args.kind, kind);
+      assert.equal(mock.calls.filter(call => call.name === name && (!kind || call.args.kind === kind)).length, 1);
+    }
+  }
+});
+
+test('ready, stale completion, mismatched readback, and superseded terminal runs cannot claim success', async () => {
+  const cases = [
+    [{finalReady: true}, 'NATIVE_FINALIZE_INCOMPLETE'],
+    [{oldCompletion: true}, 'NATIVE_READBACK_UNVERIFIED'],
+    [{readback: status => { status.run.sources.items.observed_count++; return status; }}, 'NATIVE_SOURCE_MISMATCH'],
+    [{readback: status => { status.data.snapshotId = OLD_SNAPSHOT; return status; }}, 'NATIVE_READBACK_UNVERIFIED'],
+    [{readback: status => { status.run.status = 'ready'; return status; }}, 'NATIVE_READBACK_UNVERIFIED'],
+    [{readback: status => { status.fallback = 'model_changed'; return status; }}, 'NATIVE_READBACK_UNVERIFIED'],
+    [{already: true, readback: status => { status.data.snapshotId = OLD_SNAPSHOT; return status; }}, 'NATIVE_READBACK_UNVERIFIED'],
+    [{fail: 'read_refresh_status'}, 'NATIVE_TOOL_ERROR'],
+  ];
+  for (const [options, expected] of cases) {
+    const mock = mockTools(fixture(), options);
+    await assert.rejects(runNativeIngest(mock), error => error.code === expected);
+    assert.equal(mock.calls.filter(call => call.name === 'finalize_refresh').length, options.already ? 0 : 1);
+  }
+});
