@@ -1,10 +1,36 @@
 import {assertCurrentPatch,verifyPatchCoverage} from './coverage.mjs';
 
+export function isReviewedInitialScopeReady(scope, values) {
+  if(!Array.isArray(values)||values.length!==4)throw Error('Source filter structure changed');
+  const patch=String(values[1]).replace(/\s+/g,' ').trim();
+  // Observed on the real runner before the public page finishes loading.
+  // This label supplies no version evidence and must never be treated as one.
+  if(patch==='Current Patch')return false;
+  assertCurrentPatch(scope,patch);
+  return true;
+}
+
+async function readReviewedFilters(page, scope) {
+  let original=await page.locator('.StatsFilterContainer .FilterElement').allTextContents();
+  if(!isReviewedInitialScopeReady(scope,original)){
+    try {
+      await page.waitForFunction(()=>{
+        const controls=document.querySelectorAll('.StatsFilterContainer .FilterElement');
+        return controls.length!==4||controls[1].innerText.replace(/\s+/g,' ').trim()!=='Current Patch';
+      },null,{timeout:30_000});
+    } catch(error) {
+      const filters=await page.locator('.StatsFilterContainer .FilterElement').allTextContents();
+      throw Object.assign(new Error('The visible patch control did not resolve its Current Patch loading label within 30 seconds: '+JSON.stringify(filters),{cause:error}),{code:'SCOPE_PATCH_LOADING'});
+    }
+    original=await page.locator('.StatsFilterContainer .FilterElement').allTextContents();
+    if(!isReviewedInitialScopeReady(scope,original))throw Object.assign(new Error('The visible patch control returned to its loading label'),{code:'SCOPE_PATCH_LOADING'});
+  }
+  return original;
+}
+
 export async function selectScope(page, scope) {
   await page.locator('.StatsFilterContainer .FilterElement').first().waitFor({state:'visible'});
-  const original=await page.locator('.StatsFilterContainer .FilterElement').allTextContents();
-  if(original.length!==4)throw Error('Source filter structure changed');
-  assertCurrentPatch(scope,original[1]);
+  await readReviewedFilters(page,scope);
   const expected=['Ranked',scope.patch,scope.window,'Emerald+'];
   for(let index=0;index<4;index++) {
     const controls=page.locator('.StatsFilterContainer .FilterElement');
@@ -28,7 +54,20 @@ export async function selectScope(page, scope) {
     }
     await page.getByRole('menu').waitFor({state:'hidden'});
   }
-  const values=await page.locator('.StatsFilterContainer .FilterElement').allTextContents();
+  // Closing a menu does not mean its reactive labels have settled yet.
+  // This shared boundary applies to comps, units and items alike. An actual
+  // different patch or changed control structure still reaches the hard gate.
+  try {
+    await page.waitForFunction(wanted=>{
+      const values=Array.from(document.querySelectorAll('.StatsFilterContainer .FilterElement')).map(e=>e.innerText.replace(/\s/g,''));
+      return values.length!==4||(values[1]!=='CurrentPatch'&&values[1]!==wanted[1])
+        ||JSON.stringify(values)===JSON.stringify(wanted);
+    },expected.map(value=>value.replace(/\s/g,'')),{timeout:30_000});
+  } catch(error) {
+    const filters=await page.locator('.StatsFilterContainer .FilterElement').allTextContents();
+    throw Object.assign(new Error('The selected visible source filters did not settle within 30 seconds: '+JSON.stringify(filters),{cause:error}),{code:'SCOPE_FILTERS_LOADING'});
+  }
+  const values=await readReviewedFilters(page,scope);
   if(JSON.stringify(values.map(x=>x.replace(/\s/g,'')))!==JSON.stringify(expected.map(x=>x.replace(/\s/g,''))))throw Error('Filter selection did not take effect');
   return verifyPatchCoverage(scope,values[2],{observedPatch:values[1],at:new Date()});
 }

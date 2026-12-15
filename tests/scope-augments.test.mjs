@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {verifyPatchCoverage, assertCurrentPatch, parsePatchEvidence, fetchPatchEvidence, assertSamePatchEvidence, PATCH_SOURCE_URL} from '../coverage.mjs';
 import {isDue} from '../cadence.mjs';
+import {isReviewedInitialScopeReady} from '../filters.mjs';
 import {readRarity, validateRows, assertSameRows, identityCheckFromTooltip, collectAugments} from '../augments.mjs';
 
 const req = JSON.parse(readFileSync(new URL('../requirements.json', import.meta.url), 'utf8')).augments;
@@ -67,6 +68,14 @@ test('an announcement date cannot prove the semantics of Last 7 Days', () => {
 test('a new default patch requires review instead of silently selecting the old patch', () => {
   assert.doesNotThrow(() => assertCurrentPatch({patch: '19.1c'}, '19.1c'));
   assert.throws(() => assertCurrentPatch({patch: '19.1c'}, '19.2'), {code: 'CURRENT_PATCH_REVIEW_REQUIRED'});
+});
+
+test('the live Current Patch loading label needs resolved visible version evidence',()=>{
+  const scope={patch:'19.1c'};
+  assert.equal(isReviewedInitialScopeReady(scope,['Ranked','Current Patch','Last 7 Days','Emerald+']),false);
+  assert.equal(isReviewedInitialScopeReady(scope,['Ranked','19.1c','Last 7 Days','Emerald+']),true);
+  assert.throws(()=>isReviewedInitialScopeReady(scope,['Ranked','19.2','Last 7 Days','Emerald+']),{code:'CURRENT_PATCH_REVIEW_REQUIRED'});
+  assert.throws(()=>isReviewedInitialScopeReady(scope,['Ranked','Current Patch','Last 7 Days']),/structure changed/);
 });
 
 test('the three-day cadence survives month boundaries and uses Taipei dates', () => {
