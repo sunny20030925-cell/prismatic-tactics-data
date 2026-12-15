@@ -1,4 +1,20 @@
 /** Public rendered DOM only. No page internals, private API or traffic replay. */
+export function parseCompHeader(observed) {
+  const rows = observed?.denominatorRows, counts = observed?.countLabels;
+  const valid = Array.isArray(rows) && rows.length === 1 && /^Comps Analyzed:/.test(rows[0].label)
+    && Array.isArray(rows[0].values) && rows[0].values.length === 1
+    && /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(rows[0].values[0])
+    && Array.isArray(counts) && counts.length === 1 && /^\(\s*[1-9]\d*\s*\)$/.test(counts[0])
+    && Array.isArray(observed.filters) && observed.filters.length === 4;
+  if (!valid) throw Object.assign(new Error('Missing or ambiguous independently displayed comp totals'), {code:'COMP_HEADER_INCOMPLETE'});
+  const denominator = Number(rows[0].values[0].replaceAll(',', ''));
+  const independentCount = Number(counts[0].match(/\d+/)[0]);
+  if (!Number.isSafeInteger(denominator) || denominator <= 0 || !Number.isSafeInteger(independentCount)) {
+    throw Object.assign(new Error('Invalid independently displayed comp totals'), {code:'COMP_HEADER_INCOMPLETE'});
+  }
+  return {denominator, filters:observed.filters, independentCount};
+}
+
 export function validateCompCapture(row, path, scope = null) {
   const id = row?.[0];
   if (!Array.isArray(row) || row.length !== 10 || typeof id !== 'string' || !/^\d+$/.test(id) || path?.id !== id
@@ -38,13 +54,34 @@ export function validatePathIdentities(row, path, scope) {
 export async function collectComps(page, scope) {
   const source = 'https://www.metatft.com/comps';
   if (new URL(page.url()).origin + new URL(page.url()).pathname !== source) throw Error('Unexpected comps page');
-  const readHeader = () => page.evaluate(() => {
-    const text = document.body.innerText;
-    return { denominator: Number(text.match(/Comps Analyzed:\s*([\d,]+)/)?.[1]?.replaceAll(',', '')),
-      filters: Array.from(document.querySelectorAll('.StatsFilterContainer .FilterElement')).map(e => e.textContent.trim()),
-      independentCount: Number(text.match(/Emerald\s*\+\s*\((\d+)\)/)?.[1]) };
-  });
+  const readRawHeader = () => page.evaluate(() => ({
+    denominatorRows: Array.from(document.querySelectorAll('.DataInfoRow'))
+      .filter(row => /^Comps Analyzed:/.test(row.innerText.trim()))
+      .map(row => ({label:row.innerText.trim().split('\n')[0], values:Array.from(row.querySelectorAll('.DataInfoNumber')).map(e => e.innerText.trim())})),
+    filters: Array.from(document.querySelectorAll('.StatsFilterContainer .FilterElement')).map(e => e.innerText.trim()),
+    countLabels: Array.from(document.querySelectorAll('button.CompUnhideButton span.ClosedCompCount')).map(e => e.innerText.trim())
+  }));
+  const readHeader = async () => parseCompHeader(await readRawHeader());
   await page.locator('.CompRow').first().waitFor({state:'visible'});
+  // The row shell can render before its independently displayed totals. Wait
+  // for the same visible evidence we validate below, without substituting a
+  // row count for the source's own count or weakening any scope checks.
+  try {
+    await page.waitForFunction(() => {
+      const rows = Array.from(document.querySelectorAll('.DataInfoRow')).filter(row => /^Comps Analyzed:/.test(row.innerText.trim()));
+      const counts = document.querySelectorAll('button.CompUnhideButton span.ClosedCompCount');
+      if (rows.length !== 1 || counts.length !== 1) return false;
+      const values = rows[0].querySelectorAll('.DataInfoNumber');
+      if (values.length !== 1) return false;
+      const denominator = values[0].innerText.trim(), count = counts[0].innerText.trim();
+      return /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(denominator) && Number(denominator.replaceAll(',', '')) > 0
+        && /^\(\s*[1-9]\d*\s*\)$/.test(count);
+    }, null, {timeout: 30_000});
+  } catch (error) {
+    const visible = await readRawHeader();
+    visible.renderedRowShells = await page.locator('.CompRow').count();
+    throw new Error('Independent comp totals did not become visible within 30 seconds: ' + JSON.stringify(visible), {cause: error});
+  }
   const header = await readHeader();
   for (const value of ['Ranked',scope.patch,scope.window]) if(!header.filters.includes(value)) throw Error('Unexpected comps scope: '+value);
   if(!header.filters.some(x=>x.replace(/\s/g,'')==='Emerald+')) throw Error('Unexpected rank scope');

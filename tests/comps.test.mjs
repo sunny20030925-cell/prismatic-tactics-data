@@ -1,9 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateCompCapture} from '../comps.mjs';
+import {validateCompCapture,parseCompHeader} from '../comps.mjs';
 import {readFileSync} from 'node:fs';
 const dictionary=JSON.parse(readFileSync(new URL('../requirements.json',import.meta.url),'utf8')).paths.dictionary;
 const scope={patch:'19.1c',pathDictionary:dictionary};
+
+function headerFixture() {
+  return {denominatorRows:[{label:'Comps Analyzed:',values:['2,912,304']}],
+    filters:['Ranked','19.1c','Last 7 Days','Emerald+'],countLabels:['(43)']};
+}
+
+test('the observed count button and denominator row remain independent of adjacent rank text',()=>{
+  const header=headerFixture();
+  const parsed=parseCompHeader(header);
+  assert.equal(parsed.independentCount,43);
+  assert.equal(parsed.denominator,2912304);
+  assert.deepEqual(parsed.filters,header.filters);
+  header.countLabels=['( 43 )'];
+  assert.equal(parseCompHeader(header).independentCount,43);
+});
+
+test('loading, malformed and duplicate visible count labels cannot become a complete header',()=>{
+  for(const change of [
+    {countLabels:[]},{countLabels:['']},{countLabels:['Loading…']},{countLabels:['(0)']},
+    {countLabels:['(43)','(43)']},{denominatorRows:[]},
+    {denominatorRows:[{label:'Comps Analyzed:',values:['']}]},
+    {denominatorRows:[{label:'Comps Analyzed:',values:['2,91,304']}]},
+    {denominatorRows:[{label:'Comps Analyzed:',values:['2,912,304','2,912,304']}]}
+  ]) assert.throws(()=>parseCompHeader({...headerFixture(),...change}),{code:'COMP_HEADER_INCOMPLETE'});
+});
 
 function fixture() {
   const members = ['jax19', 'seraphine19_indie', 'nasus19', 'ksante19', 'vi19', 'leona19', 'kennen19', 'lillia19'];

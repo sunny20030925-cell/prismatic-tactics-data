@@ -65,7 +65,7 @@ wholePatchCovered        = exactPatchStart >= conservativeLowerBound
 node --test tests/*.test.mjs
 ```
 
-目前 **35 pass / 0 fail**，另有 **12 個 `.mjs` 語法檢查通過**。測試涵蓋真實 schema 的識別與數值解析、裝備圖框、來源分母、部分持有者名單、重疊列衝突、過渡格位、Seraphine 身分、增幅別名完整效果、跨午夜、精確補丁起點、涵蓋臨界毫秒、12/17 範圍不足、HTTP 403 停止、保留舊檔、三天跨月相位及公開標準 runner 限制。
+目前 **37 pass / 0 fail**，另有 **12 個 `.mjs` 語法檢查通過**。測試涵蓋真實 schema 的識別與數值解析、獨立陣容計數按鈕與分母的載入／歧義狀態、裝備圖框、來源分母、部分持有者名單、重疊列衝突、過渡格位、Seraphine 身分、增幅別名完整效果、跨午夜、精確補丁起點、涵蓋臨界毫秒、12/17 範圍不足、HTTP 403 停止、保留舊檔、三天跨月相位及公開標準 runner 限制。
 
 這些是純解析、離線輸入與模擬 fetch 的檢查；沒有啟動 Playwright、沒有擷取本輪新統計、沒有觸發 GitHub 或其他外部服務。未安裝瀏覽器依賴也可執行純測試。
 
