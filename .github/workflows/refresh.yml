@@ -24,7 +24,9 @@ jobs:
   collect:
     # Evaluated before assigning a runner. Private repositories must never run this job.
     if: github.event.repository.private == false
-    runs-on: ubuntu-latest
+    # Playwright 1.56.1 officially supports Ubuntu 24.04. ubuntu-latest now
+    # resolves to 26.04, which this pinned browser package cannot install on.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

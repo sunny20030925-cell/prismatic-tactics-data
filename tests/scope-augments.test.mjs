@@ -122,7 +122,7 @@ test('reviewed dictionaries are reusable; each live capture still needs today’
 test('the candidate workflow excludes chargeable private runners and storage features', () => {
   const workflow = readFileSync(new URL('../.github/workflows/refresh.yml', import.meta.url), 'utf8');
   assert.match(workflow, /if: github\.event\.repository\.private == false/);
-  assert.match(workflow, /runs-on: ubuntu-latest/);
+  assert.match(workflow, /runs-on: ubuntu-24\.04/);
   assert.doesNotMatch(workflow, /actions\/(?:upload-artifact|cache)|larger-runner|self-hosted|\bTinyFish\b|OPENAI_API_KEY/);
   assert.match(workflow, /timeout-minutes: 20/);
   assert.match(workflow, /npm test[\s\S]*npm run collect/);

@@ -1,6 +1,6 @@
 # 公開 TFT 資料擷取器
 
-這是稜鏡棋室使用的獨立公開資料擷取程式，預定程式庫為 `sunny20030925-cell/prismatic-tactics-data`。目前程式與離線檢查已備妥；尚未完成公開 GitHub runner 擷取與棋室端到端發布驗收，不能把本目錄或綠燈測試當成自動更新已成功。
+這是稜鏡棋室使用的獨立公開資料擷取程式，程式庫為 `sunny20030925-cell/prismatic-tactics-data`。目前程式與離線檢查已備妥，首次 GitHub runner 已執行到瀏覽器安裝；尚未完成公開來源擷取與棋室端到端發布驗收，不能把本目錄或綠燈測試當成自動更新已成功。
 
 公開內容限擷取程式、已公開的棋子／裝備／增幅裝置識別字典，以及重新擷取的公開統計。此程式不需要個人戰績、MetaTFT 帳號或棋室寫入密鑰。
 
@@ -49,7 +49,9 @@ wholePatchCovered        = exactPatchStart >= conservativeLowerBound
 
 ## 排程與免費執行界線
 
-`.github/workflows/refresh.yml` 只允許 **公開 repository + 標準 `ubuntu-latest` GitHub-hosted runner**；若程式庫變成 private，job 在配置 runner 前跳過。不使用 larger runners、付費 API、TinyFish、試用點數、Actions artifact、cache、Packages 或額外付費儲存。依 [GitHub 官方計費說明](https://docs.github.com/en/billing/concepts/product-billing/github-actions)，公開程式庫的標準 hosted runner 可免費使用；larger runner 不適用此免費條件。
+`.github/workflows/refresh.yml` 只允許 **公開 repository + 標準 `ubuntu-24.04` GitHub-hosted runner**；若程式庫變成 private，job 在配置 runner 前跳過。不使用 larger runners、付費 API、TinyFish、試用點數、Actions artifact、cache、Packages 或額外付費儲存。依 [GitHub 官方計費說明](https://docs.github.com/en/billing/concepts/product-billing/github-actions)，公開程式庫的標準 hosted runner 可免費使用；larger runner 不適用此免費條件。
+
+首次實跑發現 `ubuntu-latest` 已指向 Ubuntu 26.04，固定的 Playwright 1.56.1 不支援該系統，故在安裝步驟停止，尚未讀取 MetaTFT。現在把標準 runner 固定為 Ubuntu 24.04，符合 [Playwright 1.56.1 官方系統需求](https://github.com/microsoft/playwright/blob/v1.56.1/docs/src/intro-js.md#system-requirements)；沒有升級瀏覽器套件或轉用收費 runner。修正仍須以新一輪實跑驗收。
 
 每日 UTC 04:30（台北 12:30）只先做日期檢查。以 **2026-12-14 台北日期**為相位，每三天才安裝瀏覽器並實際擷取，例如 12/17、12/20、12/23。這保留既有棋室 **13:34** 匯入時間，在來源資料符合要求時預留執行空間。GitHub 排程可能延後，不能承諾精確準點；棋室的新鮮度檢查仍須獨立通過。手動執行與程式碼 push 可觸發驗收擷取，`data/current.json` 自身的 commit 不會觸發再次擷取。
 
@@ -69,7 +71,7 @@ node --test tests/*.test.mjs
 
 ## 尚待完成的實際驗收
 
-1. 建立並推送到獨立公開程式庫，使用標準 runner 執行一次完整擷取。
+1. 公開程式庫已建立；推送 Ubuntu 24.04 相容修正後，使用標準 runner 完成一次完整擷取。
 2. 來源允許存取且整小補丁範圍仍有效時，取得全部可見列與新鮮證據，成功提交 `data/current.json`。來源拒絕或範圍不足時保留失敗原因，不放寬驗證。
 3. 既有棋室背景流程讀取這份公開產物，通過六表驗證、完成發布，再獨立回讀相同快照與新日期。
 
