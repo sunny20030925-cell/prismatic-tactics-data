@@ -28,7 +28,35 @@ async function readReviewedFilters(page, scope) {
   return original;
 }
 
-export async function selectScope(page, scope) {
+function visibleCompCount(label) {
+  const count=String(label ?? '').replaceAll(',','').trim();
+  return /^\d+$/.test(count) && Number.isSafeInteger(+count) && +count>0 ? +count : null;
+}
+
+export function narrowerCompPopulation(before, after) {
+  const count0=visibleCompCount(before), count1=visibleCompCount(after);
+  return count0!==null && count1!==null && count1<count0;
+}
+
+// Wait for data under the narrower population, not just the selected label.
+// For the observed default Platinum+ → Emerald+ transition, the old board
+// and its sample count stayed visible for several seconds after Apply.
+const readCompCount=page=>page.locator('.DataInfoRow').filter({hasText:/^Comps Analyzed:/}).locator('.DataInfoNumber').innerText();
+
+async function waitForCompPopulation(read,{before=null,now=Date.now,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}) {
+  const deadline=now()+30_000;
+  let last=null,since=now();
+  do {
+    const current=visibleCompCount(await read());
+    if(current!==last){last=current;since=now();}
+    if(current!==null && (before===null||narrowerCompPopulation(before,current)) && now()-since>=2000) return current;
+    await pause(200);
+  }while(now()<deadline);
+  throw Object.assign(new Error('The rendered comp population did not settle after the ranked filter changed.'),{code:'SCOPE_COMP_POPULATION_UNVERIFIED'});
+}
+export {waitForCompPopulation};
+
+export async function selectScope(page, scope, {compPopulation=false}={}) {
   await page.locator('.StatsFilterContainer .FilterElement').first().waitFor({state:'visible'});
   await readReviewedFilters(page,scope);
   const expected=['Ranked',scope.patch,scope.window,'Emerald+'];
@@ -37,6 +65,8 @@ export async function selectScope(page, scope) {
     if(await controls.count()!==4) throw Error('Source filter structure changed');
     const current=(await controls.nth(index).innerText()).replace(/\s+/g,' ').trim();
     if(current.replace(/\s/g,'')===expected[index].replace(/\s/g,''))continue;
+    const checkPopulation=index===3&&compPopulation&&current.replace(/\s/g,'')==='Platinum+';
+    const before=checkPopulation ? await waitForCompPopulation(()=>readCompCount(page)) : null;
     await controls.nth(index).click();
     const menu=page.getByRole('menu');await menu.waitFor({state:'visible'});
     if(index===3){
@@ -53,6 +83,7 @@ export async function selectScope(page, scope) {
       await target.click();
     }
     await page.getByRole('menu').waitFor({state:'hidden'});
+    if(checkPopulation) await waitForCompPopulation(()=>readCompCount(page),{before});
   }
   // Closing a menu does not mean its reactive labels have settled yet.
   // This shared boundary applies to comps, units and items alike. An actual

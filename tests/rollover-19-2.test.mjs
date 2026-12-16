@@ -35,3 +35,23 @@ test('census waits for the replacement ranked roster after filters change',async
  assert.deepEqual(result.sourceIds,['431081','431082']);
  assert.ok(t>=3400);
 });
+
+import {narrowerCompPopulation,waitForCompPopulation} from '../filters.mjs';
+test('keeps waiting while Emerald+ still displays the old Platinum+ population',async()=>{
+ let t=0;
+ const before='1,610,232';
+ const newCount=await waitForCompPopulation(async()=>t<3100?before:t<4300?'560,000':'568,568',{
+  before,now:()=>t,pause:async ms=>{t+=ms;}
+ });
+ assert.equal(newCount,568568);
+ assert.ok(t>=6300);
+});
+test('old, blank, wider or equal populations are not evidence of the narrower ranking',async()=>{
+ assert.equal(narrowerCompPopulation('1,610,232','1,610,232'),false);
+ assert.equal(narrowerCompPopulation('1,610,232','1,610,233'),false);
+ assert.equal(narrowerCompPopulation('1,610,232','Calculating...'),false);
+ let t=0;
+ await assert.rejects(waitForCompPopulation(async()=> '1,610,232',{
+  before:1610232,now:()=>t,pause:async ms=>{t+=ms;}
+ }),{code:'SCOPE_COMP_POPULATION_UNVERIFIED'});
+});

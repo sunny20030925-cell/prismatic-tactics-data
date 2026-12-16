@@ -8,3 +8,10 @@
 - Primary sources: [Riot notes](https://teamfighttactics.leagueoflegends.com/zh-tw/news/game-updates/teamfight-tactics-patch-19-2/), [Riot TFT data schema](https://developer.riotgames.com/docs/tft), [MetaTFT comps](https://www.metatft.com/comps), [exact start metadata](https://api-hc.metatft.com/tft-stat-api/patch).
 - Before deployment: verify all new and changed aliases against the current public rendered rows, review Riot balance/rule changes and localized identities, compile the actual new candidate against that context in an isolated test, preserve last good Site data while preparing the new version, then deploy and verify all six tables. The Existing pinned native importer selects supported patch at runtime; keep the hash unchanged unless a reviewed test proves a bridge code change is needed.
 - New patch regression checks go in tests/rollover-19-2.test.mjs. Scheduled success requires actual event `schedule`, data capture with immutable hash and scope, plus separate Site finalization and independent live readback. A push/manual or off-day green check is not a scheduled import.
+
+## Taipei Dec 17 live rank transition
+
+- In an isolated ordinary rendered-browser session, the label switched to Emerald+ first. For about 3 seconds the screen still held 51 Platinum+ comps with denominator 1,610,232. Then the source rendered 47 Emerald+ comp shells with denominator 568,568.
+- In the same session scrolling from the first to last comp did not remove those 47 IDs; it loaded titles near the viewport. That distinguishes a delayed population replacement from scroll virtualization in this case.
+- The collector waits for a settled smaller denominator on the observed Platinum+ to Emerald+ transition, before visiting IDs. The independent start/end roster and denominator checks still apply. A changed rank label, a loading label, or a stable old denominator alone is insufficient.
+- This changes readiness, not the statistical scope. No full snapshot or publication implied; patch-specific identities are separately required.
