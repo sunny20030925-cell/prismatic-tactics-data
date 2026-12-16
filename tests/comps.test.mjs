@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import {validateCompCapture,parseCompHeader,parseCompCensus,assertCompCensusMatches} from '../comps.mjs';
 import {readFileSync} from 'node:fs';
 const dictionary=JSON.parse(readFileSync(new URL('../requirements.json',import.meta.url),'utf8')).paths.dictionary;
-const scope={patch:'19.1c',pathDictionary:dictionary};
+// This is a 19.1c identity regression fixture, not the mutable live alias list.
+const scope={patch:'19.1c',pathDictionary:{units:dictionary.units,path_aliases:[
+  {id:'seraphine19_indie',entityId:'DA_Seraphine19_Indie'},{id:'tft19_seraphine',entityId:'DA_Seraphine19_Indie'},
+  {id:'seraphinesuperstar19',entityId:'DA_Seraphine19_Indie'},{id:'seraphine',entityId:'DA_Seraphine19_Indie'}
+]}};
 
 function headerFixture() {
   return {denominatorRows:[{label:'Comps Analyzed:',values:['2,912,304']}],

@@ -124,8 +124,8 @@ test('reviewed dictionaries are reusable; each live capture still needs today’
   const currentDate = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Taipei'}).format(new Date());
   const sentinel = new Error('Live browser boundary reached');
   const page = {url: () => 'https://www.metatft.com/augments', locator() {throw sentinel;}};
-  await assert.rejects(collectAugments(page, {patch: '19.1c', timezone: 'Asia/Taipei', retrievedDate: currentDate}, dictionary), e => e === sentinel);
-  await assert.rejects(collectAugments(page, {patch: '19.1c', timezone: 'Asia/Taipei', retrievedDate: '2000-01-01'}, dictionary), {code: 'AUGMENT_STALE_CAPTURE_DATE'});
+  await assert.rejects(collectAugments(page, {patch: dictionary.supported_patch, timezone: 'Asia/Taipei', retrievedDate: currentDate}, dictionary), e => e === sentinel);
+  await assert.rejects(collectAugments(page, {patch: dictionary.supported_patch, timezone: 'Asia/Taipei', retrievedDate: '2000-01-01'}, dictionary), {code: 'AUGMENT_STALE_CAPTURE_DATE'});
 });
 
 test('the candidate workflow excludes chargeable private runners and storage features', () => {
