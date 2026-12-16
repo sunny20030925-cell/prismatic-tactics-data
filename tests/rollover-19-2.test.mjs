@@ -100,3 +100,20 @@ test('planner fallback only accepts every exact source member on distinct physic
  assert.equal(exactPositionRoster(team,[['jax19',7],['nasus19',1],['lillia19',1]]),false);
  assert.equal(exactPositionRoster(team,[['jax19',7],['nasus19',1],['lillia19',28]]),false);
 });
+
+import {reviewedCompBoardLevel} from '../comps.mjs';
+test('a physical Baron requires the source option at the larger finishing level',()=>{
+ const team=[['da_baronnashor19'],['da_19_ahri'],['da_garen19']];
+ assert.equal(reviewedCompBoardLevel(team),4);
+ assert.equal(exactPositionRoster(team,[['baronnashor19',0],['19_ahri',19],['garen19',4]]),true);
+});
+
+test('a rendered 19.2 double Baron keeps two unique source hexes, never dedupes or guesses gear',()=>{
+ const team=[['da_baronnashor19',0,''],['da_baronnashor19',0,''],['da_garen19',0,'']];
+ const positions=[['baronnashor19',25],['baronnashor19',26],['garen19',4]];
+ assert.equal(exactPositionRoster(team,positions,'19.2'),true);
+ assert.equal(exactPositionRoster(team,positions,'19.1c'),false);
+ assert.equal(exactPositionRoster(team,positions.slice(1),'19.2'),false);
+ assert.equal(exactPositionRoster(team,[...positions.slice(0,1),['baronnashor19',25],positions[2]],'19.2'),false);
+ assert.equal(exactPositionRoster([team[0],['da_baronnashor19',2,''],team[2]],positions,'19.2'),false);
+});

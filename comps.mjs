@@ -109,7 +109,7 @@ export function validateCompCapture(row, path, scope = null) {
     || !/^\d+(\.\d+)?% Round Win Rate$/.test(x[1]) || parseFloat(x[1]) > 100)) throw Error('Missing or invalid early-board metric label ' + id);
   if (path.levelling.some(x => x.length !== 3 || !/^Lvl \d+$/.test(x[0]) || typeof x[1] !== 'string' || !x[1] || typeof x[2] !== 'string' || (x[2] !== '' && !/^\d+(\.\d+)?$/.test(x[2])))) throw Error('Incomplete levelling row ' + id);
   const roster=row[5].map(x=>x[0].replace(/^da_/,''));
-  if (!Array.isArray(path.positions) || new Set(roster).size !== roster.length || path.positions.some(x => x.length !== 2 || !Number.isInteger(x[1]) || x[1] < 0 || x[1] > 27)) throw Error('Invalid position board ' + id);
+  if (!Array.isArray(path.positions) || !reviewedCompInstances(row[5],scope?.patch) || path.positions.some(x => x.length !== 2 || !Number.isInteger(x[1]) || x[1] < 0 || x[1] > 27)) throw Error('Invalid position board ' + id);
   if (JSON.stringify([...roster].sort()) !== JSON.stringify(path.positions.map(x=>x[0]).sort()) || new Set(path.positions.map(x=>x[1])).size !== roster.length) throw Error('Position/roster mismatch ' + id);
   if (scope) validatePathIdentities(row, path, scope);
 }
@@ -154,11 +154,25 @@ export async function waitForCompPanel(page,id) {
   return panel;
 }
 
-export function exactPositionRoster(team, positions) {
+export function reviewedCompBoardLevel(team) {
+  // Riot's Team Builder treats Baron as one unit using two team slots.
+  return team.reduce((n,row)=>n+(/^da_baronnashor19$/i.test(row[0])?2:1),0);
+}
+
+export function reviewedCompInstances(team, patch) {
+  const grouped=new Map();
+  for(const row of team||[]){
+    const id=String(row[0]).toLowerCase(), found=grouped.get(id)||[];
+    found.push(row);grouped.set(id,found);
+  }
+  return [...grouped].every(([id,rows])=>rows.length===1 ||
+    (patch==='19.2'&&id==='da_baronnashor19'&&rows.length===2&&rows[0][1]===rows[1][1]&&rows[0][2]===rows[1][2]));
+}
+export function exactPositionRoster(team, positions, patch) {
   if(!Array.isArray(team)||!Array.isArray(positions)||!team.length||team.length!==positions.length)return false;
   const key=id=>String(id).toLowerCase().replace(/^da_/,'');
   const expected=team.map(row=>key(row[0])), observed=positions.map(row=>key(row[0]));
-  return expected.every(id=>/^[a-z0-9_]+$/.test(id))&&new Set(expected).size===expected.length&&
+  return expected.every(id=>/^[a-z0-9_]+$/.test(id))&&reviewedCompInstances(team,patch)&&
     JSON.stringify([...expected].sort())===JSON.stringify([...observed].sort())&&
     positions.every(row=>row.length===2&&Number.isInteger(row[1])&&row[1]>=0&&row[1]<=27)&&
     new Set(positions.map(row=>row[1])).size===expected.length;
@@ -180,8 +194,9 @@ async function readExactPlannerBoard(page,id,team,scope,sample) {
     await visitCensusedComp(planner,id);
     if(JSON.stringify(await portraitSource())!==JSON.stringify(target))throw Error('The independently opened comp no longer has the same exact roster.');
     const panel=await waitForCompPanel(planner,id);
+    const boardLevel=reviewedCompBoardLevel(team);
     const tabs=panel.locator('button[role=tab]:visible');
-    const levels=await tabs.evaluateAll((buttons,n)=>buttons.flatMap((b,index)=>b.innerText.trim().split('\n')[0]==='Lvl '+n?[index]:[]),team.length);
+    const levels=await tabs.evaluateAll((buttons,n)=>buttons.flatMap((b,index)=>b.innerText.trim().split('\n')[0]==='Lvl '+n?[index]:[]),boardLevel);
     if(levels.length!==1)throw Error('The source has no unique finishing-level tab with this exact roster size.');
     await tabs.nth(levels[0]).click();
     const cards=panel.locator('.CompOptionRow:visible');
@@ -211,7 +226,7 @@ async function readExactPlannerBoard(page,id,team,scope,sample) {
     }));
     for(let attempt=0;attempt<20;attempt++){
       const positions=await read();
-      if(exactPositionRoster(team,positions))return {positions,source:'https://www.metatft.com/team-builder',selectedLevel:team.length,sourceRoster:target};
+      if(exactPositionRoster(team,positions,scope.patch))return {positions,source:'https://www.metatft.com/team-builder',selectedLevel:boardLevel,sourceRoster:target};
       await planner.waitForTimeout(500);
     }
     throw Error('The provider planner did not show all exact roster members on distinct valid hexes.');
@@ -285,13 +300,18 @@ export async function collectComps(page, scope) {
       return {row,path};
     },id);
     const {row,path}=captured;
-    if(scope.patch==='19.2' && !exactPositionRoster(row[5],path.positions)){
+    if(scope.patch==='19.2' && !exactPositionRoster(row[5],path.positions,scope.patch)){
       const board=await readExactPlannerBoard(page,id,row[5],scope,header.denominator);
       path.positions=board.positions;
       path.positionSource={url:board.source,selectedLevel:board.selectedLevel,sourceRoster:board.sourceRoster};
       console.log('Verified exact rendered planner positions for source comp '+id+' ('+board.positions.length+' units).');
     }
     validateCompCapture(row,path,scope);
+    if(row[5].filter(unit=>unit[0].toLowerCase()==='da_baronnashor19').length===2){
+      path.positionInstances=path.positions.filter(pos=>pos[0]==='baronnashor19')
+        .map(pos=>({sourceUnitKey:pos[0],hex:pos[1],sourceInstanceId:pos[0]+'@'+pos[1]}));
+      console.log('Verified two independently displayed Baron positions for comp '+id+'.');
+    }
     rows.push(row);paths.push(path);
   }
   const censusAtFinish = await collectCompCensus(page);
