@@ -188,14 +188,28 @@ function verifyCensus(envelope, times) {
   ensure(idsMatch(ids, envelope.sources.paths.rows.map(row => row.id)), 'COLLECTOR_PATH_MISMATCH', 'Every censused comp needs its matching path.');
   for (const path of envelope.sources.paths.rows) {
     const comp = envelope.sources.comps.rows.find(row => row[0] === path.id);
-    ensure(Array.isArray(path.early) && same(path.early.map(row => Array.isArray(row && row[0]) ? row[0].length : null), [4, 5, 6, 7])
-      && path.early.every(row => row.length === 2 && row[0].every(id => typeof id === 'string' && id) && new Set(row[0]).size === row[0].length && typeof row[1] === 'string')
-      && Array.isArray(path.levelling) && path.levelling.length >= 5 && Array.isArray(comp[5]) && Array.isArray(path.positions),
-    'COLLECTOR_PATH_INCOMPLETE', 'Every comp needs complete early boards, levelling, and source positions.');
-    const roster = comp[5].map(row => String(row[0]).toLowerCase().replace(/^da_/, ''));
-    ensure(path.positions.every(row => Array.isArray(row) && row.length === 2 && typeof row[0] === 'string' && Number.isInteger(row[1]) && row[1] >= 0 && row[1] <= 27)
-      && same([...roster].sort(), path.positions.map(row => row[0].toLowerCase()).sort())
-      && new Set(roster).size === roster.length && new Set(path.positions.map(row => row[1])).size === roster.length,
+    const earlyLevels=[4,5,6,7];
+    const observedSizes=Array.isArray(path.early)?path.early.map(row=>Array.isArray(row&&row[0])?row[0].length:null):[];
+    const exactEarly=same(observedSizes,earlyLevels);
+    const observedUnfilled=envelope.patch==='19.2'&&same(path.earlySourceLevels,earlyLevels)&&observedSizes.length===4
+      &&observedSizes.every((n,i)=>Number.isInteger(n)&&n>0&&n<=earlyLevels[i]);
+    ensure((exactEarly||observedUnfilled)
+      && path.early.every(row=>row.length===2&&row[0].every(id=>typeof id==='string'&&id)&&new Set(row[0]).size===row[0].length&&typeof row[1]==='string')
+      && Array.isArray(path.levelling)&&path.levelling.length>=5&&Array.isArray(comp[5])&&Array.isArray(path.positions),
+      'COLLECTOR_PATH_INCOMPLETE','Every comp needs all four labelled early boards, levelling, and source positions.');
+    const roster=comp[5].map(row=>String(row[0]).toLowerCase().replace(/^da_/, ''));
+    const copies=comp[5].filter(row=>String(row[0]).toLowerCase()==='da_baronnashor19');
+    const distinct=new Set(roster).size;
+    const instances=path.positions.filter(row=>row?.[0]==='baronnashor19').map(([sourceUnitKey,hex])=>({sourceUnitKey,hex,sourceInstanceId:sourceUnitKey+'@'+hex}));
+    const exactInstances=envelope.patch==='19.2'&&copies.length===2&&distinct===roster.length-1&&copies[0][1]===copies[1][1]&&copies[0][2]===copies[1][2]
+      &&instances.length===2&&same(path.positionInstances,instances);
+    const distinctIdentities=distinct===roster.length&&path.positionInstances==null;
+    if(path.positionSource!=null)ensure(envelope.patch==='19.2'&&path.positionSource.url==='https://www.metatft.com/team-builder'
+      &&path.positionSource.selectedLevel===roster.length+copies.length&&same(path.positionSource.sourceRoster,comp[5].map(x=>x[0].toLowerCase()).sort()),
+      'COLLECTOR_PATH_INCOMPLETE','The exact source planner is not bound to the same full roster.');
+    ensure(path.positions.every(row=>Array.isArray(row)&&row.length===2&&typeof row[0]==='string'&&Number.isInteger(row[1])&&row[1]>=0&&row[1]<=27)
+      &&same([...roster].sort(),path.positions.map(row=>row[0].toLowerCase()).sort())
+      &&(distinctIdentities||exactInstances)&&new Set(path.positions.map(row=>row[1])).size===roster.length,
     'COLLECTOR_PATH_INCOMPLETE', 'Position roster or board cells differ from the source comp.');
   }
 }
@@ -242,6 +256,11 @@ function validateEnvelope(envelope, options = {}) {
     if (kind === 'augments') ensure(evidence.independentCounts && evidence.independentCounts.tierList && evidence.independentCounts.table
       && evidence.independentCounts.tierList.count === count && evidence.independentCounts.table.count === count && evidence.independentCounts.finalTable === count,
     'COLLECTOR_COUNT_MISMATCH', 'Augment Tier List, Table, and final table counts must agree.');
+  }
+  if(envelope.patch==='19.2'){
+    const ranked=['comps','units','items'].map(k=>envelope.sources[k].compsAnalyzed);
+    ensure(ranked.every(v=>Number.isSafeInteger(v)&&v>0)&&Math.max(...ranked)/Math.min(...ranked)<=1.05,
+      'COLLECTOR_POPULATION_MISMATCH','Ranked table population is not consistent across the same capture.');
   }
   verifyCensus(envelope, times);
   const artifacts = envelope.sources.items.rows.filter(row => row.kind === 'artifact').length;

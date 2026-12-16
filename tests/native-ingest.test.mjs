@@ -305,3 +305,26 @@ test('ready, stale completion, mismatched readback, and superseded terminal runs
     assert.equal(mock.calls.filter(call => call.name === 'finalize_refresh').length, options.already ? 0 : 1);
   }
 });
+
+test('19.2 exact separate Baron instances and labelled underfilled early boards pass, unlabelled or collapsed positions fail',()=>{
+ const a=fixture();
+ a.patch='19.2';
+ for(const s of Object.values(a.sources))s.patch='19.2';
+ for(const entry of [a.evidence.patchAtStart,a.evidence.patchAtFinish]){entry.patch='19.2';entry.metadata.patch='19.2';entry.metadata.b_patch_version='';}
+ a.evidence.finishCoverage.patch='19.2';a.evidence.comps.header.filters[1]='19.2';
+ for(const kind of ['units','items']){a.sources[kind].compsAnalyzed=10000;a.evidence[kind].header.denominator=10000;}
+ const path=a.sources.paths.rows[0], team=a.sources.comps.rows[0][5];
+ for(const hex of [25,26]){
+   team.push(['da_baronnashor19',0,'']);
+   path.positions.push(['baronnashor19',hex]);
+ }
+ path.positionInstances=[25,26].map(hex=>({sourceUnitKey:'baronnashor19',hex,sourceInstanceId:'baronnashor19@'+hex}));
+ path.early[0][0].pop();
+ path.earlySourceLevels=[4,5,6,7];
+ const opts={now:NOW,supportedPatch:'19.2'};
+ assert.doesNotThrow(()=>validateEnvelope(rehash(a),opts));
+ delete path.earlySourceLevels;
+ assert.throws(()=>validateEnvelope(rehash(a),opts),{code:'COLLECTOR_PATH_INCOMPLETE'});
+ path.earlySourceLevels=[4,5,6,7];path.positionInstances.pop();
+ assert.throws(()=>validateEnvelope(rehash(a),opts),{code:'COLLECTOR_PATH_INCOMPLETE'});
+});
