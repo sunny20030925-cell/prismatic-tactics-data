@@ -49,6 +49,23 @@ export async function visitCensusedComp(page, id) {
   }
 }
 
+/** The filter label can settle before the ranking list replaces its old rows. */
+export async function awaitStableCompRoster(read, {
+  timeoutMs=12_000, stableMs=2_000, pollMs=200,
+  now=Date.now, pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+}={}) {
+  const deadline=now()+timeoutMs;
+  let previous='', unchangedSince=now();
+  do {
+    const ids=await read();
+    const key=JSON.stringify(ids);
+    if (key!==previous) { previous=key;unchangedSince=now(); }
+    if (ids.length&&now()-unchangedSince>=stableMs) return parseCompCensus(ids);
+    await pause(pollMs);
+  } while (now()<deadline);
+  throw Object.assign(new Error('Rendered comp rows did not settle after changing filters'),{code:'COMP_CENSUS_UNSTABLE'});
+}
+
 /** Independently visit the complete rendered source list before reading rows. */
 export async function collectCompCensus(page) {
   await page.locator('.CompListContainer').waitFor({state:'visible'});
@@ -143,6 +160,7 @@ export async function collectComps(page, scope) {
     visible.renderedRowShells = await page.locator('.CompRow').count();
     throw new Error('The comp sample denominator did not become visible within 30 seconds: ' + JSON.stringify(visible), {cause: error});
   }
+  await awaitStableCompRoster(()=>page.locator('.CompListContainer .CompRow').evaluateAll(rows=>rows.map(row=>row.id)));
   const censusAtStart = await collectCompCensus(page);
   const initialHeader = await readHeader();
   const header = {denominator:initialHeader.denominator,filters:initialHeader.filters,

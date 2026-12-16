@@ -19,10 +19,19 @@ test('19.2: rejects a source switch halfway through a capture',()=>{
  assert.throws(()=>assertSamePatchEvidence(first,next),{code:'PATCH_CHANGED_DURING_CAPTURE'});
 });
 
-import {visitCensusedComp} from '../comps.mjs';
+import {visitCensusedComp,awaitStableCompRoster} from '../comps.mjs';
 test('a disappeared comp fails closed without replacing the snapshot', async()=>{
  const timeout = Error('test scroll timed out');
  const page = count=>({locator:()=>({scrollIntoViewIfNeeded:async()=>{throw timeout}, count:async()=>count})});
  await assert.rejects(visitCensusedComp(page(0),'431052'),{code:'COMP_CENSUS_MISMATCH'});
  await assert.rejects(visitCensusedComp(page(1),'431052'),e=>e===timeout);
+});
+
+test('census waits for the replacement ranked roster after filters change',async()=>{
+ let t=0;
+ const result=await awaitStableCompRoster(async()=>t<800?['row_431052']:t<1_400?[]:['row_431081','row_431082'],{
+  now:()=>t,pause:async ms=>{t+=ms;},stableMs:2000,timeoutMs:5000,pollMs:200
+ });
+ assert.deepEqual(result.sourceIds,['431081','431082']);
+ assert.ok(t>=3400);
 });
