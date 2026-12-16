@@ -90,3 +90,13 @@ test('an early guide must show the fourth board even if the first one loads',asy
  await assert.rejects(waitForCompPanel({locator:s=>s.startsWith('#Collapse_')?panel:row},'431000'),{code:'COMP_EARLY_GUIDE_INCOMPLETE'});
  assert.equal(clicks,1);
 });
+
+import {exactPositionRoster} from '../comps.mjs';
+test('planner fallback only accepts every exact source member on distinct physical hexes',()=>{
+ const team=[['da_lillia19'],['da_jax19'],['da_nasus19']];
+ assert.equal(exactPositionRoster(team,[['jax19',7],['nasus19',1],['lillia19',0]]),true);
+ assert.equal(exactPositionRoster(team,[['jax19',7],['nasus19',1]]),false);
+ assert.equal(exactPositionRoster(team,[['jax19',7],['nasus19',1],['kennen19',0]]),false);
+ assert.equal(exactPositionRoster(team,[['jax19',7],['nasus19',1],['lillia19',1]]),false);
+ assert.equal(exactPositionRoster(team,[['jax19',7],['nasus19',1],['lillia19',28]]),false);
+});

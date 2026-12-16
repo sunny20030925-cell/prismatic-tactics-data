@@ -1,3 +1,4 @@
+import {selectScope} from './filters.mjs';
 /** Public rendered DOM only. No page internals, private API or traffic replay. */
 export function parseCompHeader(observed) {
   const rows = observed?.denominatorRows, counts = observed?.countLabels;
@@ -153,6 +154,72 @@ export async function waitForCompPanel(page,id) {
   return panel;
 }
 
+export function exactPositionRoster(team, positions) {
+  if(!Array.isArray(team)||!Array.isArray(positions)||!team.length||team.length!==positions.length)return false;
+  const key=id=>String(id).toLowerCase().replace(/^da_/,'');
+  const expected=team.map(row=>key(row[0])), observed=positions.map(row=>key(row[0]));
+  return expected.every(id=>/^[a-z0-9_]+$/.test(id))&&new Set(expected).size===expected.length&&
+    JSON.stringify([...expected].sort())===JSON.stringify([...observed].sort())&&
+    positions.every(row=>row.length===2&&Number.isInteger(row[1])&&row[1]>=0&&row[1]<=27)&&
+    new Set(positions.map(row=>row[1])).size===expected.length;
+}
+
+/** Read only a provider-rendered planner populated by its exact ranked level option.
+ * Never compose a board from separate per-unit hex frequencies. The new browser
+ * page is separate from the census so the source panel remains unchanged. */
+async function readExactPlannerBoard(page,id,team,scope,sample) {
+  const planner=await page.context().newPage();
+  let opened=null;
+  try{
+    planner.setDefaultTimeout(25_000);
+    const response=await planner.goto('https://www.metatft.com/comps',{waitUntil:'domcontentloaded',timeout:45_000});
+    if(!response?.ok() || /verify (?:that )?you are human|access denied|automated (?:requests|traffic).*blocked/i.test(await planner.locator('body').innerText())) throw Error('Ranked source browser requires manual validation or is unavailable.');
+    await selectScope(planner,scope,{compPopulation:true,expectedPopulation:sample});
+    const row=planner.locator('#row_'+id),portraitSource=()=>row.locator('.UnitsContainer img.Unit_img').evaluateAll(imgs=>imgs.map(i=>i.getAttribute('src')?.split('/').at(-1)?.replace(/\.png.*$/i,'').toLowerCase()).sort());
+    const target=team.map(unit=>unit[0].toLowerCase()).sort();
+    await visitCensusedComp(planner,id);
+    if(JSON.stringify(await portraitSource())!==JSON.stringify(target))throw Error('The independently opened comp no longer has the same exact roster.');
+    const panel=await waitForCompPanel(planner,id);
+    const tabs=panel.locator('button[role=tab]:visible');
+    const levels=await tabs.evaluateAll((buttons,n)=>buttons.flatMap((b,index)=>b.innerText.trim().split('\n')[0]==='Lvl '+n?[index]:[]),team.length);
+    if(levels.length!==1)throw Error('The source has no unique finishing-level tab with this exact roster size.');
+    await tabs.nth(levels[0]).click();
+    const cards=panel.locator('.CompOptionRow:visible');
+    await cards.first().waitFor({state:'visible'});
+    const matching=await cards.evaluateAll((rows,target)=>rows.flatMap((row,idx)=>{
+      const keys=[...row.querySelectorAll('img.Unit_img')].map(i=>i.getAttribute('src')?.split('/').at(-1)?.replace(/\.png.*$/i,'').toLowerCase()).sort();
+      return JSON.stringify(keys)===JSON.stringify(target)?[idx]:[];
+    }),target);
+    if(matching.length!==1)throw Error('No unique exact roster option in the observed finishing level.');
+    const origin=cards.nth(matching[0]).locator('a.TeambuilderLink');
+    if(await origin.count()!==1)throw Error('No unique provider planner control for the exact finishing board.');
+    const pagesBefore=new Set(planner.context().pages());
+    await origin.click();
+    const guideURL='https://www.metatft.com/team-builder';
+    for(let i=0;i<24;i++){
+      if(new URL(planner.url()).origin+new URL(planner.url()).pathname===guideURL){opened=planner;break;}
+      opened=planner.context().pages().find(p=>!pagesBefore.has(p)&&p.url().startsWith(guideURL));
+      if(opened)break;
+      await planner.waitForTimeout(500);
+    }
+    if(!opened)throw Error('The provider planner did not open from the selected board.');
+    const read=()=>opened.locator('polygon[id^="Hex_"]').evaluateAll(nodes=>nodes.flatMap(node=>{
+      const img=node.parentElement.querySelector('image.UnitHexImage');
+      const src=img?.getAttribute('href');
+      const id=src?.split('/').at(-1)?.replace(/\.png.*$/i,'').toLowerCase().replace(/^da_/,'');
+      return id?[[id,Number(node.id.slice(4))]]:[];
+    }));
+    for(let attempt=0;attempt<20;attempt++){
+      const positions=await read();
+      if(exactPositionRoster(team,positions))return {positions,source:'https://www.metatft.com/team-builder',selectedLevel:team.length,sourceRoster:target};
+      await planner.waitForTimeout(500);
+    }
+    throw Error('The provider planner did not show all exact roster members on distinct valid hexes.');
+  } catch(cause){
+    throw Object.assign(new Error('Exact source position board unavailable for '+id+': '+cause.message),{code:'COMP_EXACT_POSITION_UNAVAILABLE',cause});
+  } finally {if(opened&&opened!==planner)await opened.close();await planner.close()}
+}
+
 export async function collectComps(page, scope) {
   const source = 'https://www.metatft.com/comps';
   if (new URL(page.url()).origin + new URL(page.url()).pathname !== source) throw Error('Unexpected comps page');
@@ -218,6 +285,12 @@ export async function collectComps(page, scope) {
       return {row,path};
     },id);
     const {row,path}=captured;
+    if(scope.patch==='19.2' && !exactPositionRoster(row[5],path.positions)){
+      const board=await readExactPlannerBoard(page,id,row[5],scope,header.denominator);
+      path.positions=board.positions;
+      path.positionSource={url:board.source,selectedLevel:board.selectedLevel,sourceRoster:board.sourceRoster};
+      console.log('Verified exact rendered planner positions for source comp '+id+' ('+board.positions.length+' units).');
+    }
     validateCompCapture(row,path,scope);
     rows.push(row);paths.push(path);
   }
