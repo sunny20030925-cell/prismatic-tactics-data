@@ -34,6 +34,21 @@ export function assertCompCensusMatches(expected, ...observedSets) {
   }
 }
 
+/** Fail closed with source evidence when a row disappears mid-read. */
+export async function visitCensusedComp(page, id) {
+  const row = page.locator('#row_' + id);
+  try {
+    await row.scrollIntoViewIfNeeded();
+    await row.locator('.Comp_Title').waitFor({state:'visible'});
+  } catch (cause) {
+    // An ordinary slow title is not evidence that the source changed.
+    if (await row.count() === 0) {
+      throw Object.assign(new Error('A censused source comp disappeared: ' + id + '; discard this capture.'), {code:'COMP_CENSUS_MISMATCH',cause});
+    }
+    throw cause;
+  }
+}
+
 /** Independently visit the complete rendered source list before reading rows. */
 export async function collectCompCensus(page) {
   await page.locator('.CompListContainer').waitFor({state:'visible'});
@@ -44,8 +59,7 @@ export async function collectCompCensus(page) {
     const before = parseCompCensus(await read());
     for (const id of before.sourceIds) {
       if (visited.has(id)) continue;
-      await page.locator('#row_' + id).scrollIntoViewIfNeeded();
-      await page.locator('#row_' + id + ' .Comp_Title').waitFor({state:'visible'});
+      await visitCensusedComp(page, id);
       visited.add(id);
     }
     await page.locator('#row_' + before.sourceIds.at(-1)).scrollIntoViewIfNeeded();
@@ -140,8 +154,7 @@ export async function collectComps(page, scope) {
   for(const id of ids){
     // CompRow placeholders exist before their titles/details are lazy-loaded.
     // Waiting on an unattached child alone cannot scroll its parent into view.
-    await page.locator('#row_'+id).scrollIntoViewIfNeeded();
-    await page.locator('#row_'+id+' .Comp_Title').waitFor({state:'visible'});
+    await visitCensusedComp(page, id);
     const panel=page.locator('#Collapse_'+id);
     if(!(await panel.isVisible())) await page.locator('#row_'+id+' .Comp_Title').click();
     await panel.locator('.CompEarlyOptions .CompOptionRow').first().waitFor({state:'visible'});

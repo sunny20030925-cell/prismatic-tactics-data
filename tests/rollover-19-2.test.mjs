@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parsePatchEvidence, verifyPatchCoverage, assertSamePatchEvidence } from '../coverage.mjs';
+const start='2026-12-15T20:41:35.161Z';
+const scope={patch:'19.2',window:'Last 7 Days'};
+const evidenceAt=(at)=>parsePatchEvidence({patch:'19.2',b_patch_version:'',start},scope,at);
+const boundary='2026-12-21T20:41:35.161Z';
+test('19.2: next two scheduled captures fit the observed seven-day filter, but the third does not',()=>{
+ for (const at of ['2026-12-17T04:30:00.000Z','2026-12-20T04:30:00.000Z',boundary]) {
+  assert.equal(verifyPatchCoverage(scope,scope.window,{patchEvidence:evidenceAt(at),at}).patchStartedAt,start);
+ }
+ for (const at of ['2026-12-21T20:41:35.162Z','2026-12-23T04:30:00.000Z']) {
+  assert.throws(()=>verifyPatchCoverage(scope,scope.window,{patchEvidence:evidenceAt(at),at}),{code:'WINDOW_COVERAGE_INSUFFICIENT'});
+ }
+});
+test('19.2: rejects a source switch halfway through a capture',()=>{
+ const first=evidenceAt('2026-12-17T04:30:00Z');
+ const next=parsePatchEvidence({patch:'19.2',b_patch_version:'a',start:'2026-12-17T04:31:00Z'},{patch:'19.2a'},'2026-12-17T04:32:00Z');
+ assert.throws(()=>assertSamePatchEvidence(first,next),{code:'PATCH_CHANGED_DURING_CAPTURE'});
+});
+
+import {visitCensusedComp} from '../comps.mjs';
+test('a disappeared comp fails closed without replacing the snapshot', async()=>{
+ const timeout = Error('test scroll timed out');
+ const page = count=>({locator:()=>({scrollIntoViewIfNeeded:async()=>{throw timeout}, count:async()=>count})});
+ await assert.rejects(visitCensusedComp(page(0),'431052'),{code:'COMP_CENSUS_MISMATCH'});
+ await assert.rejects(visitCensusedComp(page(1),'431052'),e=>e===timeout);
+});
