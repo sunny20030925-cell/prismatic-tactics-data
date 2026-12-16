@@ -17,3 +17,10 @@
 - This changes readiness, not the statistical scope. No full snapshot or publication implied; patch-specific identities are separately required.
 
 - MetaTFT's 19.2 Seraphine unit page independently confirms the Rising Star portrait is da_seraphinerisingstar19 and the corresponding trait is da_seraphine19_risingstartrait; Superstar has parallel explicit portrait and trait keys. Scope and requirements files must still be independently reviewed before enabling 19.2. No relabel of 19.1c data.
+
+### Continuation validation
+
+- Focused capture proved Juggernaut Ashe has all four early guides. The collector waits for four visible board rows without toggling an already visibly loading panel.
+- Items page rendered Emerald+ while it still showed 1,641,912 and first row Titanic Hydra avg 3.88; around 10 seconds after Apply, the same public page changed to 574,304 and avg 3.77. A separate attempted item capture falsely accepted a stable 1,629,832 before the real scope caught up. Its file is diagnostic only, not a publishable candidate.
+- A new independent population check rejects a material discrepancy across comps/units/items after exact filters; 5% is a conservative additional veto, not proof of completeness and not a substitute for filter/window identity. Normal collection waits for items/units population consistent with the same run's comp population. End-of-capture checks remain required.
+- Augment views identified 361 entries and independently reverified the 14 collision aliases. New exact gold entry DA_19_HundredPercentChanceOfSlay; Pandora's Box exact existing ID renamed Supercombobulator. No Star Power in either view. Source rarity must still be read from both views. If an acknowledged row's rarity frame is still lazy, revisit its exact portrait once and recheck all exposed fields, fail closed if frame remains absent or identity changes. An individual unverified offering stage remains unverified, unrelated to the editorial grade.

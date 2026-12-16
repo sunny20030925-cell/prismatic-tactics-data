@@ -31,7 +31,7 @@ try {
     if (!response?.ok()) throw Error('Source returned HTTP ' + response?.status() + ' for ' + kind);
     const text = await page.locator('body').innerText();
     if (/verify (that )?you are human|access denied|automated (requests|traffic).*blocked/i.test(text)) throw Error('Source requires manual access verification; no retry or bypass');
-    if (kind !== 'augments') evidence.coverage[kind] = await selectScope(page, scope, {compPopulation:kind==='comps'});
+    if (kind !== 'augments') evidence.coverage[kind] = await selectScope(page, scope, {compPopulation:true,expectedPopulation:evidence.comps?.header?.denominator??null});
   }
   await open('comps');
   const comps = await collectComps(page, {...scope, pathDictionary:requirements.paths.dictionary});

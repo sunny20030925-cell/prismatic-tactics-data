@@ -95,3 +95,11 @@ test('invalid captures retain the exact previous output bytes', async () => {
     await rm(folder, {recursive: true, force: true});
   }
 });
+
+test('a relative sample disagreement vetoes a bundle even when its scope labels match',()=>{
+  const input=fixture();
+  input.sources.items.compsAnalyzed=28000;
+  assert.throws(()=>buildEnvelope(input),{code:'BUNDLE_POPULATION_MISMATCH'});
+  input.sources.items.compsAnalyzed=10100;
+  assert.doesNotThrow(()=>buildEnvelope(input));
+});

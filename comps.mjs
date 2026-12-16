@@ -137,6 +137,22 @@ export function validatePathIdentities(row, path, scope) {
   }
 }
 
+/** A visible wrapper can precede loading of its four early boards. Wait
+ * for real rows in the current panel without toggling it while loading. */
+export async function waitForCompPanel(page,id) {
+  const row=page.locator('#row_'+id+' .Comp_Title');
+  const panel=page.locator('#Collapse_'+id);
+  if(!(await panel.isVisible())) await row.click();
+  const early=panel.locator('.CompEarlyOptions .CompOptionRow');
+  try {
+    await early.first().waitFor({state:'visible',timeout:45_000});
+    await early.nth(3).waitFor({state:'visible',timeout:10_000});
+  } catch(cause){
+    throw Object.assign(new Error('Early guide did not load four visible boards for source comp '+id+'.'),{code:'COMP_EARLY_GUIDE_INCOMPLETE',cause});
+  }
+  return panel;
+}
+
 export async function collectComps(page, scope) {
   const source = 'https://www.metatft.com/comps';
   if (new URL(page.url()).origin + new URL(page.url()).pathname !== source) throw Error('Unexpected comps page');
@@ -178,9 +194,7 @@ export async function collectComps(page, scope) {
     // CompRow placeholders exist before their titles/details are lazy-loaded.
     // Waiting on an unattached child alone cannot scroll its parent into view.
     await visitCensusedComp(page, id);
-    const panel=page.locator('#Collapse_'+id);
-    if(!(await panel.isVisible())) await page.locator('#row_'+id+' .Comp_Title').click();
-    await panel.locator('.CompEarlyOptions .CompOptionRow').first().waitFor({state:'visible'});
+    await waitForCompPanel(page,id);
     const captured=await page.evaluate(id=>{
       const r=document.getElementById('row_'+id),e=document.getElementById('Collapse_'+id);
       const key=s=>(s||'').split('/').pop().replace(/\.png.*$/,'').toLowerCase();

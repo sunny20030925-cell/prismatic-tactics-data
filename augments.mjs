@@ -172,6 +172,31 @@ async function readTable(page) {
   }));
 }
 
+/** Current rendered views can briefly retain a row's name/id while its
+ * rarity wrapper is lazy. Revisit only those specific IDs in the viewport. */
+async function settleMissingFrames(page, view, initialRows) {
+  const read=view==='Tier List'?async()=>(await readTierList(page)).rows:()=>readTable(page);
+  const rows=new Map(initialRows.map(row=>[row.elementId,row]));
+  const missing=initialRows.filter(row=>!row.frame);
+  requireValue(rows.size===initialRows.length && missing.length<=8,'AUGMENT_RARITY_UNVERIFIED','The visible rarity frames did not settle in '+view+'.');
+  for(const initial of missing){
+    requireValue(/^(?:augmentrow)?DA_[A-Za-z0-9_+]+(?:ListItem)?$/i.test(initial.elementId||''),'AUGMENT_SOURCE_ID_MISSING','Cannot revisit an unidentified rarity frame');
+    const portrait=page.locator('img[id="'+initial.elementId+'"]');
+    requireValue(await portrait.count()===1,'AUGMENT_SOURCE_CHANGED','Missing or ambiguous visible augment: '+initial.elementId);
+    await portrait.scrollIntoViewIfNeeded({timeout:TIMEOUT});
+    let frameRow;
+    for(let attempt=0;attempt<12;attempt++){
+      const after=(await read()).find(row=>row.elementId===initial.elementId);
+      requireValue(after && ['originalSourceId','label','alt','tier'].every(key=>after[key]===initial[key]),'AUGMENT_SOURCE_CHANGED','Identity changed while loading '+initial.elementId);
+      if(after.frame){frameRow=after;break;}
+      await page.waitForTimeout(250);
+    }
+    requireValue(frameRow,'AUGMENT_RARITY_MISSING','Missing displayed tier frame after an in-view check: '+initial.originalSourceId);
+    rows.set(initial.elementId,frameRow);
+  }
+  return [...rows.values()];
+}
+
 export function identityCheckFromTooltip(row, alias, visibleTooltip) {
   const tooltipText = text(visibleTooltip);
   requireValue(tooltipText.startsWith(row.name), 'AUGMENT_TOOLTIP_MISMATCH', 'The current tooltip does not identify ' + row.sourceId);
@@ -233,14 +258,14 @@ export async function collectAugments(page, scope, requirements) {
   const listCount = await sweepToStableBottom(page, LIST_ROWS);
   const list = await readTierList(page);
   requireValue(JSON.stringify(list.grades) === JSON.stringify(GRADES), 'AUGMENT_TIERS_INCOMPLETE', 'Expected all five editorial tier groups.');
-  const listRows = validateRows(list.rows, listCount.count, 'Tier List');
+  const listRows = validateRows(await settleMissingFrames(page,'Tier List',list.rows), listCount.count, 'Tier List');
 
   await page.getByText('Table', {exact: true}).click();
   await page.locator(TABLE_ROWS).first().waitFor({state: 'visible', timeout: TIMEOUT});
   await requireUnfiltered(page);
   const tableCount = await sweepToStableBottom(page, TABLE_ROWS);
   requireValue(listCount.count === tableCount.count, 'AUGMENT_INCOMPLETE', 'Independent Tier List and Table row counts differ.');
-  const tableRows = validateRows(await readTable(page), tableCount.count, 'Table');
+  const tableRows = validateRows(await settleMissingFrames(page,'Table',await readTable(page)), tableCount.count, 'Table');
   assertSameRows(listRows, tableRows, 'between public views');
 
   const known = new Map(dictionary.rows.map(item => [item.id.toLowerCase(), item]));
@@ -281,7 +306,7 @@ export async function collectAugments(page, scope, requirements) {
   requireValue(rows.length + extra.length === tableCount.count, 'AUGMENT_INCOMPLETE', 'Not every independently counted row was classified.');
   const endCount = await page.locator(TABLE_ROWS).count();
   requireValue(endCount === tableCount.count, 'AUGMENT_SOURCE_CHANGED', 'The independent table count changed during tooltip capture.');
-  const endRows = validateRows(await readTable(page), endCount, 'Final table');
+  const endRows = validateRows(await settleMissingFrames(page,'Table',await readTable(page)), endCount, 'Final table');
   assertSameRows(tableRows, endRows, 'during tooltip capture');
   const filters = await requireUnfiltered(page);
   const endHeader = await readHeader(page, template.scope);

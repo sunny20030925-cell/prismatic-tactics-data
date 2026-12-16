@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {mkdir, writeFile, rename} from 'node:fs/promises';
 import {dirname} from 'node:path';
+import {relatedRankedPopulation} from './filters.mjs';
 import {verifyPatchCoverage, assertSamePatchEvidence, PATCH_SOURCE_URL} from './coverage.mjs';
 
 const KINDS = ['comps', 'paths', 'units', 'items', 'augments'];
@@ -52,6 +53,9 @@ export function buildEnvelope({sources, counts, evidence, scope, startedAt, fini
       ensure(Number.isSafeInteger(counts[kind]) && counts[kind] > 0 && actual === counts[kind], 'BUNDLE_COUNT_MISMATCH', 'Independent row count differs: ' + kind);
     }
   }
+  const populations=['comps','units','items'].map(kind=>sources[kind].compsAnalyzed);
+  ensure(relatedRankedPopulation(Math.min(...populations),Math.max(...populations)),
+    'BUNDLE_POPULATION_MISMATCH','The three ranked pages show incompatible sample denominators for this capture.');
   const comps = sources.comps.rows.map(row => String(row[0])).sort();
   const paths = sources.paths.rows.map(row => String(row.id)).sort();
   ensure(JSON.stringify(comps) === JSON.stringify(paths), 'BUNDLE_PATH_MISMATCH', 'The path IDs must match this capture’s comp IDs exactly.');

@@ -66,3 +66,27 @@ test('source keeps the reviewed Rising Star key, but not in an unreviewed patch'
  assert.throws(()=>validatePathIdentities(row,path,{patch:'19.2a',pathDictionary}),/reviewed patch dictionary/);
  assert.throws(()=>validatePathIdentities(row,path,{patch:'19.2',pathDictionary:{...pathDictionary,path_aliases:[]}}),/Unreviewed source path identity/);
 });
+
+import {relatedRankedPopulation} from '../filters.mjs';
+test('a lower count that still looks like Platinum+ does not pass the independent comp sample cross-check',async()=>{
+ let t=0;
+ assert.equal(relatedRankedPopulation(575400,1629832),false);
+ assert.equal(relatedRankedPopulation(575400,569088),true);
+ assert.equal(relatedRankedPopulation(0,569088),false);
+ const count=await waitForCompPopulation(async()=>t<4000?1629832:575400,{before:1640000,expectedPopulation:569088,
+  now:()=>t,pause:async ms=>{t+=ms;}
+ });
+ assert.equal(count,575400);
+ assert.ok(t>=6000);
+});
+
+import {waitForCompPanel} from '../comps.mjs';
+test('an early guide must show the fourth board even if the first one loads',async()=>{
+ let clicks=0;
+ const row={click:async()=>{clicks++}};
+ const panel={isVisible:async()=> false,locator:()=>({
+  first:()=>({waitFor:async()=>{}}),nth:i=>({waitFor:async()=>{assert.equal(i,3);throw Error('still missing');}})
+ })};
+ await assert.rejects(waitForCompPanel({locator:s=>s.startsWith('#Collapse_')?panel:row},'431000'),{code:'COMP_EARLY_GUIDE_INCOMPLETE'});
+ assert.equal(clicks,1);
+});

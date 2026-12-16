@@ -41,22 +41,30 @@ export function narrowerCompPopulation(before, after) {
 // Wait for data under the narrower population, not just the selected label.
 // For the observed default Platinum+ → Emerald+ transition, the old board
 // and its sample count stayed visible for several seconds after Apply.
-const readCompCount=page=>page.locator('.DataInfoRow').filter({hasText:/^Comps Analyzed:/}).locator('.DataInfoNumber').innerText();
+const readCompCount=page=>page.evaluate(()=>document.body.innerText.match(/Comps Analyzed:\s*([\d,]+)/)?.[1]??null);
 
-async function waitForCompPopulation(read,{before=null,now=Date.now,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}) {
+async function waitForCompPopulation(read,{before=null,expectedPopulation=null,now=Date.now,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}) {
   const deadline=now()+30_000;
   let last=null,since=now();
   do {
     const current=visibleCompCount(await read());
     if(current!==last){last=current;since=now();}
-    if(current!==null && (before===null||narrowerCompPopulation(before,current)) && now()-since>=2000) return current;
+    if(current!==null && (before===null||narrowerCompPopulation(before,current)) &&
+      (expectedPopulation===null||relatedRankedPopulation(expectedPopulation,current)) && now()-since>=2000) return current;
     await pause(200);
   }while(now()<deadline);
   throw Object.assign(new Error('The rendered comp population did not settle after the ranked filter changed.'),{code:'SCOPE_COMP_POPULATION_UNVERIFIED'});
 }
 export {waitForCompPopulation};
 
-export async function selectScope(page, scope, {compPopulation=false}={}) {
+export function relatedRankedPopulation(a,b) {
+  a=visibleCompCount(a); b=visibleCompCount(b);
+  // Pages update separately, so exact equality would reject normal drift.
+  // This is an extra rejection guard; it never substitutes for exact filters.
+  return a!==null && b!==null && Math.max(a,b)/Math.min(a,b)<=1.05;
+}
+
+export async function selectScope(page, scope, {compPopulation=false,expectedPopulation=null}={}) {
   await page.locator('.StatsFilterContainer .FilterElement').first().waitFor({state:'visible'});
   await readReviewedFilters(page,scope);
   const expected=['Ranked',scope.patch,scope.window,'Emerald+'];
@@ -100,5 +108,6 @@ export async function selectScope(page, scope, {compPopulation=false}={}) {
   }
   const values=await readReviewedFilters(page,scope);
   if(JSON.stringify(values.map(x=>x.replace(/\s/g,'')))!==JSON.stringify(expected.map(x=>x.replace(/\s/g,''))))throw Error('Filter selection did not take effect');
+  if(expectedPopulation!==null) await waitForCompPopulation(()=>readCompCount(page),{expectedPopulation});
   return verifyPatchCoverage(scope,values[2],{observedPatch:values[1],at:new Date()});
 }
