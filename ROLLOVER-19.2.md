@@ -15,3 +15,5 @@
 - In the same session scrolling from the first to last comp did not remove those 47 IDs; it loaded titles near the viewport. That distinguishes a delayed population replacement from scroll virtualization in this case.
 - The collector waits for a settled smaller denominator on the observed Platinum+ to Emerald+ transition, before visiting IDs. The independent start/end roster and denominator checks still apply. A changed rank label, a loading label, or a stable old denominator alone is insufficient.
 - This changes readiness, not the statistical scope. No full snapshot or publication implied; patch-specific identities are separately required.
+
+- MetaTFT's 19.2 Seraphine unit page independently confirms the Rising Star portrait is da_seraphinerisingstar19 and the corresponding trait is da_seraphine19_risingstartrait; Superstar has parallel explicit portrait and trait keys. Scope and requirements files must still be independently reviewed before enabling 19.2. No relabel of 19.1c data.

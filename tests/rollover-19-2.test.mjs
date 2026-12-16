@@ -55,3 +55,14 @@ test('old, blank, wider or equal populations are not evidence of the narrower ra
   before:1610232,now:()=>t,pause:async ms=>{t+=ms;}
  }),{code:'SCOPE_COMP_POPULATION_UNVERIFIED'});
 });
+
+import {validatePathIdentities} from '../comps.mjs';
+test('source keeps the reviewed Rising Star key, but not in an unreviewed patch',()=>{
+ const row=[null,null,null,null,null,[['da_seraphine19_indie']]];
+ const path={early:[[['seraphinerisingstar19']]]};
+ const pathDictionary={aliasReview:{patch:'19.2',source:'https://www.metatft.com/units/Seraphine19_Indie',observedAt:'2026-12-17'},units:[{id:'DA_Seraphine19_Indie'}],path_aliases:[{id:'seraphinerisingstar19',entityId:'DA_Seraphine19_Indie'}]};
+ assert.doesNotThrow(()=>validatePathIdentities(row,path,{patch:'19.2',pathDictionary}));
+ assert.deepEqual(path.early,[[['seraphinerisingstar19']]]);
+ assert.throws(()=>validatePathIdentities(row,path,{patch:'19.2a',pathDictionary}),/reviewed patch dictionary/);
+ assert.throws(()=>validatePathIdentities(row,path,{patch:'19.2',pathDictionary:{...pathDictionary,path_aliases:[]}}),/Unreviewed source path identity/);
+});

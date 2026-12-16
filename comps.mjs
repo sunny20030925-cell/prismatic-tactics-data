@@ -116,7 +116,12 @@ export function validateCompCapture(row, path, scope = null) {
 /** Validate aliases without replacing the source's displayed form keys. */
 export function validatePathIdentities(row, path, scope) {
   const dictionary = scope.pathDictionary;
-  if (scope.patch !== '19.1c' || !dictionary?.units?.length || !Array.isArray(dictionary.path_aliases)) throw Error('Path identities require a reviewed patch dictionary');
+  if (!['19.1c','19.2'].includes(scope.patch) || !dictionary?.units?.length || !Array.isArray(dictionary.path_aliases)) throw Error('Path identities require a reviewed patch dictionary');
+  if (scope.patch==='19.2' && (dictionary.aliasReview?.patch!==scope.patch ||
+    dictionary.aliasReview?.source!=='https://www.metatft.com/units/Seraphine19_Indie' ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(dictionary.aliasReview?.observedAt||''))) {
+    throw Error('Path identities require a reviewed patch dictionary with 19.2 form evidence');
+  }
   const units = new Set(dictionary.units.map(unit => unit.id.toLowerCase()));
   const aliases = new Map(dictionary.path_aliases.map(alias => [alias.id.toLowerCase(), alias.entityId?.toLowerCase()]));
   if (aliases.size !== dictionary.path_aliases.length || [...aliases.values()].some(id => !units.has(id))) throw Error('Ambiguous reviewed path aliases');
