@@ -117,3 +117,13 @@ test('a rendered 19.2 double Baron keeps two unique source hexes, never dedupes 
  assert.equal(exactPositionRoster(team,[...positions.slice(0,1),['baronnashor19',25],positions[2]],'19.2'),false);
  assert.equal(exactPositionRoster([team[0],['da_baronnashor19',2,''],team[2]],positions,'19.2'),false);
 });
+
+import {expectedEarlyLayout} from '../comps.mjs';
+test('an explicitly labelled level 4 board may contain the three pieces the source actually showed',()=>{
+ const observed=[3,5,6,7].map(n=>[Array(n).fill('verified source unit'),'12.9% Round Win Rate']);
+ assert.equal(expectedEarlyLayout(observed,[4,5,6,7],'19.2'),true);
+ assert.equal(expectedEarlyLayout(observed,[4,5,6,7],'19.1c'),false);
+ assert.equal(expectedEarlyLayout(observed,null,'19.2'),false);
+ assert.equal(expectedEarlyLayout(observed.slice(1),[4,5,6,7],'19.2'),false);
+ assert.equal(expectedEarlyLayout([...observed.slice(0,3),[Array(8)]],[4,5,6,7],'19.2'),false);
+});

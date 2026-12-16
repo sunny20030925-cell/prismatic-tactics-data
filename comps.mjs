@@ -97,6 +97,17 @@ export async function collectCompCensus(page) {
   throw Object.assign(new Error('The source row-ID census did not stabilize at the page end'),{code:'COMP_CENSUS_UNSTABLE'});
 }
 
+export function expectedEarlyLayout(early, declared, patch) {
+  const levels=[4,5,6,7];
+  if(!Array.isArray(early)||early.length!==levels.length)return false;
+  if(early.every((row,i)=>row[0]?.length===levels[i]))return true;
+  // Level is the displayed stage, not the number of deployed pieces.
+  // 19.2's observed sponsored list can show fewer units (e.g. 3 at level 4).
+  // Admit it only with all four source labels, never infer a missing position.
+  return patch==='19.2'&&JSON.stringify(declared)===JSON.stringify(levels)&&
+    early.every((row,i)=>Number.isInteger(row[0]?.length)&&row[0].length>0&&row[0].length<=levels[i]);
+}
+
 export function validateCompCapture(row, path, scope = null) {
   const id = row?.[0];
   if (!Array.isArray(row) || row.length !== 10 || typeof id !== 'string' || !/^\d+$/.test(id) || path?.id !== id
@@ -104,7 +115,7 @@ export function validateCompCapture(row, path, scope = null) {
   if (row[5].some(u => !Array.isArray(u) || u.length !== 3 || typeof u[0] !== 'string' || !u[0] || ![0,1,2,3,4].includes(u[1]) || typeof u[2] !== 'string')) throw Error('Incomplete comp unit ' + id);
   if ([row[6],row[7]].some(v=>typeof v!=='string'||!/^\d+(\.\d+)?$/.test(v)) || +row[6] < 1 || +row[6] > 8 || +row[7] > 8) throw Error('Invalid comp averages ' + id);
   if ([row[8],row[9]].some(v => typeof v !== 'string' || !/^\d+(\.\d+)?%$/.test(v) || parseFloat(v) > 100) || parseFloat(row[8]) > parseFloat(row[9])) throw Error('Invalid comp outcome rates ' + id);
-  if (!Array.isArray(path.early) || JSON.stringify(path.early.map(x=>x[0]?.length)) !== '[4,5,6,7]' || !Array.isArray(path.levelling) || path.levelling.length < 5) throw Error('Incomplete expanded comp ' + id);
+  if (!expectedEarlyLayout(path.early,path.earlySourceLevels,scope?.patch) || !Array.isArray(path.levelling) || path.levelling.length < 5) throw Error('Incomplete expanded comp ' + id);
   if (path.early.some(x => x.length !== 2 || !Array.isArray(x[0]) || x[0].some(u => typeof u !== 'string' || !u) || new Set(x[0]).size !== x[0].length
     || !/^\d+(\.\d+)?% Round Win Rate$/.test(x[1]) || parseFloat(x[1]) > 100)) throw Error('Missing or invalid early-board metric label ' + id);
   if (path.levelling.some(x => x.length !== 3 || !/^Lvl \d+$/.test(x[0]) || typeof x[1] !== 'string' || !x[1] || typeof x[2] !== 'string' || (x[2] !== '' && !/^\d+(\.\d+)?$/.test(x[2])))) throw Error('Incomplete levelling row ' + id);
@@ -291,7 +302,13 @@ export async function collectComps(page, scope) {
           Number(n.querySelector('.Stars_img')?.getAttribute('src')?.match(/\/(\d)\.png/)?.[1]||0),
           Array.from(n.querySelectorAll('a.Items_Wrapper')).map(a=>a.getAttribute('href').split('/').pop()).join('|')]),
         ...Array.from(r.querySelectorAll('.Stat_Number')).map(n=>n.textContent.trim())];
-      const path={id,early:Array.from(e.querySelectorAll('.CompEarlyOptions .CompOptionRow')).map(n=>[
+      const visibleLines=e.innerText.split('\n').map(s=>s.trim()).filter(Boolean);
+      // Only accept a single contiguous, exact run of the four rendered
+      // Early header labels. UI tabs and the independently rendered levelling
+      // history cannot be used as a substitute for those labels.
+      const earlyHeaders=['Lvl 4','Lvl 5','Lvl 6','Lvl 7'];
+      const matches=visibleLines.flatMap((_,i)=>earlyHeaders.every((label,j)=>visibleLines[i+j]===label)?[i]:[]);
+      const path={id,...(matches.length===1?{earlySourceLevels:[4,5,6,7]}:{}),early:Array.from(e.querySelectorAll('.CompEarlyOptions .CompOptionRow')).map(n=>[
         Array.from(n.querySelectorAll('img.Unit_img')).map(i=>key(i.getAttribute('src')).replace(/^da_/,'')),
         [n.querySelector('.CompOptionStatNumber')?.textContent.trim(),n.innerText.trim().split('\n').at(-1)].join(' ')]),
         levelling:Array.from(e.querySelectorAll('.levelcontainer')).map(n=>[n.querySelector('.stage')?.textContent.trim(),n.querySelector('.level')?.textContent.trim(),n.querySelector('.rolls')?.textContent.trim()||'']),
