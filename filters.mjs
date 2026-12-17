@@ -83,7 +83,10 @@ export async function selectScope(page, scope, {compPopulation=false,expectedPop
       if(![...desired].every(name=>actual.some(r=>r.label===name)))throw Error('Missing rank filters');
       for(const row of actual){if(row.checked!==desired.has(row.label))await menu.getByRole('menuitem').filter({has:page.locator('.FilterCheckboxText').filter({hasText:new RegExp('^'+row.label+'$')})}).click();}
       const apply=menu.getByRole('menuitem').filter({hasText:/^Apply$/});
-      await apply.click();
+      // Activate the visible menu item using its keyboard control. A sticky
+      // advertisement can cover its pointer hit area without hiding the menu.
+      if(await apply.count()!==1 || !await apply.isVisible() || !await apply.isEnabled()) throw Error('Exact Apply control unavailable');
+      await apply.press('Enter');
     }else{
       const label=expected[index];
       const target=menu.getByRole('menuitem').filter({has:page.locator('.FilterCheckboxText').filter({hasText:new RegExp('^'+label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$')})});
