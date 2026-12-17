@@ -1,5 +1,5 @@
 {
   "requestedDate": "2026-12-17",
-  "timezone": "Asia/Taipei",
-  "reason": "end-to-end verification of Dot-initiated refresh"
+  "requestedAt": "2026-12-17T12:43:41.184Z",
+  "cycle": "clock-test:2026-12-17"
 }
