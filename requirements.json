@@ -1,6 +1,6 @@
 {
   "comps": {
-    "supported_patch": "19.2",
+    "supported_patch": "19.2b",
     "capture_date": "2026-12-17",
     "timezone": "Asia/Taipei",
     "queue": "Ranked",
@@ -32,7 +32,7 @@
           "source": "https://www.metatft.com/comps",
           "retrievedDate": "2026-12-17",
           "timezone": "Asia/Taipei",
-          "patch": "19.2",
+          "patch": "19.2b",
           "queue": "Ranked",
           "rank": "Emerald+",
           "window": null,
@@ -1818,7 +1818,7 @@
     ]
   },
   "paths": {
-    "supported_patch": "19.2",
+    "supported_patch": "19.2b",
     "capture_date": "2026-12-17",
     "timezone": "Asia/Taipei",
     "queue": "Ranked",
@@ -1847,7 +1847,7 @@
           "source": "https://www.metatft.com/comps",
           "retrievedDate": "2026-12-17",
           "timezone": "Asia/Taipei",
-          "patch": "19.2",
+          "patch": "19.2b",
           "queue": "Ranked",
           "rank": "Emerald+",
           "window": null,
@@ -2357,9 +2357,9 @@
         }
       ],
       "aliasReview": {
-        "patch": "19.2",
+        "patch": "19.2b",
         "source": "https://www.metatft.com/units/Seraphine19_Indie",
-        "observedAt": "2026-12-17"
+        "observedAt": "2026-12-20"
       },
       "rule": "Use exact source IDs; remove only the da_ prefix for path unit keys. Preserve observed early-board form identifiers. Generic final-board portraits do not prove a form: preserve the source trait instead. Unknown identifiers or a new patch require identity review."
     },
@@ -2376,7 +2376,7 @@
     ]
   },
   "units": {
-    "supported_patch": "19.2",
+    "supported_patch": "19.2b",
     "capture_date": "2026-12-17",
     "timezone": "Asia/Taipei",
     "queue": "Ranked",
@@ -2407,7 +2407,7 @@
           "source": "https://www.metatft.com/units",
           "retrievedDate": "2026-12-17",
           "timezone": "Asia/Taipei",
-          "patch": "19.2",
+          "patch": "19.2b",
           "queue": "Ranked",
           "rank": "Emerald+",
           "window": null,
@@ -3947,7 +3947,7 @@
     ]
   },
   "items": {
-    "supported_patch": "19.2",
+    "supported_patch": "19.2b",
     "capture_date": "2026-12-17",
     "timezone": "Asia/Taipei",
     "queue": "Ranked",
@@ -3977,7 +3977,7 @@
           "source": "https://www.metatft.com/items",
           "retrievedDate": "2026-12-17",
           "timezone": "Asia/Taipei",
-          "patch": "19.2",
+          "patch": "19.2b",
           "queue": "Ranked",
           "rank": "Emerald+",
           "window": null,
@@ -5511,7 +5511,7 @@
     ]
   },
   "augments": {
-    "supported_patch": "19.2",
+    "supported_patch": "19.2b",
     "capture_date": "2026-12-17",
     "timezone": "Asia/Taipei",
     "queue": "Ranked",
@@ -5543,7 +5543,7 @@
         "raw_template": {
           "source": "https://www.metatft.com/augments",
           "retrievedDate": "2026-12-17",
-          "patch": "19.2",
+          "patch": "19.2b",
           "idNamespace": "metatft",
           "scope": "Set 19 · MetaTFT Esports Team",
           "rows": [],
@@ -8952,8 +8952,8 @@
         }
       ],
       "aliasReview": {
-        "patch": "19.2",
-        "observedAt": "2026-12-17",
+        "patch": "19.2b",
+        "observedAt": "2026-12-20",
         "source": "https://www.metatft.com/augments",
         "method": "Visible DOM identifier, name, rarity and full tooltip effect; stages remain from the reviewed game dictionary."
       },

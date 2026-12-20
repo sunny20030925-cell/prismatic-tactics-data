@@ -104,7 +104,7 @@ export function expectedEarlyLayout(early, declared, patch) {
   // Level is the displayed stage, not the number of deployed pieces.
   // 19.2's observed sponsored list can show fewer units (e.g. 3 at level 4).
   // Admit it only with all four source labels, never infer a missing position.
-  return patch==='19.2'&&JSON.stringify(declared)===JSON.stringify(levels)&&
+  return ['19.2','19.2b'].includes(patch)&&JSON.stringify(declared)===JSON.stringify(levels)&&
     early.every((row,i)=>Number.isInteger(row[0]?.length)&&row[0].length>0&&row[0].length<=levels[i]);
 }
 
@@ -128,8 +128,8 @@ export function validateCompCapture(row, path, scope = null) {
 /** Validate aliases without replacing the source's displayed form keys. */
 export function validatePathIdentities(row, path, scope) {
   const dictionary = scope.pathDictionary;
-  if (!['19.1c','19.2'].includes(scope.patch) || !dictionary?.units?.length || !Array.isArray(dictionary.path_aliases)) throw Error('Path identities require a reviewed patch dictionary');
-  if (scope.patch==='19.2' && (dictionary.aliasReview?.patch!==scope.patch ||
+  if (!['19.1c','19.2','19.2b'].includes(scope.patch) || !dictionary?.units?.length || !Array.isArray(dictionary.path_aliases)) throw Error('Path identities require a reviewed patch dictionary');
+  if (['19.2','19.2b'].includes(scope.patch) && (dictionary.aliasReview?.patch!==scope.patch ||
     dictionary.aliasReview?.source!=='https://www.metatft.com/units/Seraphine19_Indie' ||
     !/^\d{4}-\d{2}-\d{2}$/.test(dictionary.aliasReview?.observedAt||''))) {
     throw Error('Path identities require a reviewed patch dictionary with 19.2 form evidence');
@@ -177,7 +177,7 @@ export function reviewedCompInstances(team, patch) {
     found.push(row);grouped.set(id,found);
   }
   return [...grouped].every(([id,rows])=>rows.length===1 ||
-    (patch==='19.2'&&id==='da_baronnashor19'&&rows.length===2&&rows[0][1]===rows[1][1]&&rows[0][2]===rows[1][2]));
+    (['19.2','19.2b'].includes(patch)&&id==='da_baronnashor19'&&rows.length===2&&rows[0][1]===rows[1][1]&&rows[0][2]===rows[1][2]));
 }
 export function exactPositionRoster(team, positions, patch) {
   if(!Array.isArray(team)||!Array.isArray(positions)||!team.length||team.length!==positions.length)return false;
@@ -317,7 +317,7 @@ export async function collectComps(page, scope) {
       return {row,path};
     },id);
     const {row,path}=captured;
-    if(scope.patch==='19.2' && !exactPositionRoster(row[5],path.positions,scope.patch)){
+    if(['19.2','19.2b'].includes(scope.patch) && !exactPositionRoster(row[5],path.positions,scope.patch)){
       const board=await readExactPlannerBoard(page,id,row[5],scope,header.denominator);
       path.positions=board.positions;
       path.positionSource={url:board.source,selectedLevel:board.selectedLevel,sourceRoster:board.sourceRoster};

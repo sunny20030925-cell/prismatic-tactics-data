@@ -127,3 +127,17 @@ test('an explicitly labelled level 4 board may contain the three pieces the sour
  assert.equal(expectedEarlyLayout(observed.slice(1),[4,5,6,7],'19.2'),false);
  assert.equal(expectedEarlyLayout([...observed.slice(0,3),[Array(8)]],[4,5,6,7],'19.2'),false);
 });
+
+test('19.2b starts at its own source timestamp and rejects the previous patch',()=>{
+ const current={patch:'19.2b',window:'Last 7 Days'};
+ const observed='2026-12-20T11:54:00Z';
+ const patchEvidence=parsePatchEvidence({patch:'19.2',b_patch_version:'b',start:'2026-12-18T20:05:47.525Z'},current,observed);
+ assert.doesNotThrow(()=>verifyPatchCoverage(current,current.window,{patchEvidence,at:observed}));
+ assert.throws(()=>verifyPatchCoverage(current,current.window,{patchEvidence,at:'2026-12-24T20:05:47.526Z'}),{code:'WINDOW_COVERAGE_INSUFFICIENT'});
+ assert.throws(()=>parsePatchEvidence({patch:'19.2',b_patch_version:'',start:'2026-12-15T20:41:35.161Z'},current,observed),{code:'CURRENT_PATCH_REVIEW_REQUIRED'});
+ const roster=[['da_baronnashor19',0,''],['da_baronnashor19',0,''],['da_annie19' ,2,'']];
+ const positions=[['baronnashor19',25],['baronnashor19',26],['annie19',2]];
+ assert.equal(exactPositionRoster(roster,positions,'19.2b'),true);
+ assert.equal(exactPositionRoster(roster,positions.slice(1),'19.2b'),false);
+ assert.equal(exactPositionRoster(roster,positions,'19.2a'),false);
+});
