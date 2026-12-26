@@ -1,6 +1,8 @@
 import {readFileSync, appendFileSync, existsSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
+import {daysForCycle,dailyPath} from './daily.mjs';
+
 export function isDue(scope, eventName, instant = new Date()) {
   if (scope.timezone !== 'Asia/Taipei' || scope.intervalDays !== 3) throw Error('Expected the user’s three-day Taipei cadence.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(scope.anchorDate)) throw Error('Invalid cadence anchor date.');
@@ -35,7 +37,15 @@ export function shouldCollect(scope, event, instant, exists) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const scope = JSON.parse(readFileSync(new URL('./scope.json', import.meta.url), 'utf8'));
-  const due = shouldCollect(scope, process.env.EVENT_NAME, new Date(), path=>existsSync(new URL('./data/'+path,import.meta.url)));
-  if (!process.env.GITHUB_OUTPUT) throw Error('This CLI is for the configured GitHub workflow.');
-  appendFileSync(process.env.GITHUB_OUTPUT, 'due=' + due + '\n');
+  const now=new Date(), event=process.env.EVENT_NAME;
+  const cycle=cycleAt(scope,now);
+  const file=path=>new URL('./data/'+path,import.meta.url);
+  const existing=existsSync(file(cycle.path))?JSON.parse(readFileSync(file(cycle.path),'utf8')):null;
+  const collect=event==='workflow_dispatch'||!existing;
+  const observed=existing?new Date(existing.summary.finishedAt):now;
+  const charts=daysForCycle(cycle,observed).some(date=>!existsSync(file(dailyPath(scope.patch,date)))&&
+    (!existing||date>=existing.capture.evidence.patchAtStart.startedAt.slice(0,10)));
+  const due=shouldCollect(scope,event,now,path=>existsSync(file(path)))||charts;
+  if(!process.env.GITHUB_OUTPUT)throw Error('This CLI is for the configured GitHub workflow.');
+  appendFileSync(process.env.GITHUB_OUTPUT,'due='+due+'\ncollect='+collect+'\ncharts='+charts+'\n');
 }

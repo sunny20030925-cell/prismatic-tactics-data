@@ -92,6 +92,18 @@ export function relatedRankedPopulation(a,b) {
   return a!==null && b!==null && Math.max(a,b)/Math.min(a,b)<=1.05;
 }
 
+export async function applyEmerald(menu,page) {
+  const desired=new Set(['Emerald','Diamond','Master','Grandmaster','Challenger']);
+  const actual=await menu.getByRole('menuitem').evaluateAll(rows=>rows.filter(r=>r.querySelector('input[type="checkbox"]')).map(r=>({label:r.querySelector('.FilterCheckboxText')?.textContent.trim(),checked:r.querySelector('input').checked})));
+  if(![...desired].every(name=>actual.some(r=>r.label===name)))throw Error('Missing rank filters');
+  for(const row of actual){if(row.checked!==desired.has(row.label))await menu.getByRole('menuitem').filter({has:page.locator('.FilterCheckboxText').filter({hasText:new RegExp('^'+row.label+'$')})}).click();}
+  const apply=menu.getByRole('menuitem').filter({hasText:/^Apply$/});
+  // Activate the visible menu item using its keyboard control. A sticky
+  // advertisement can cover its pointer hit area without hiding the menu.
+  if(await apply.count()!==1 || !await apply.isVisible() || !await apply.isEnabled()) throw Error('Exact Apply control unavailable');
+  await apply.press('Enter');
+}
+
 export async function selectScope(page, scope, {compPopulation=false,expectedPopulation=null}={}) {
   await page.locator('.StatsFilterContainer .FilterElement').first().waitFor({state:'visible'});
   await readReviewedFilters(page,scope);
@@ -106,15 +118,7 @@ export async function selectScope(page, scope, {compPopulation=false,expectedPop
     await controls.nth(index).click();
     const menu=page.getByRole('menu');await menu.waitFor({state:'visible'});
     if(index===3){
-      const desired=new Set(['Emerald','Diamond','Master','Grandmaster','Challenger']);
-      const actual=await menu.getByRole('menuitem').evaluateAll(rows=>rows.filter(r=>r.querySelector('input[type="checkbox"]')).map(r=>({label:r.querySelector('.FilterCheckboxText')?.textContent.trim(),checked:r.querySelector('input').checked})));
-      if(![...desired].every(name=>actual.some(r=>r.label===name)))throw Error('Missing rank filters');
-      for(const row of actual){if(row.checked!==desired.has(row.label))await menu.getByRole('menuitem').filter({has:page.locator('.FilterCheckboxText').filter({hasText:new RegExp('^'+row.label+'$')})}).click();}
-      const apply=menu.getByRole('menuitem').filter({hasText:/^Apply$/});
-      // Activate the visible menu item using its keyboard control. A sticky
-      // advertisement can cover its pointer hit area without hiding the menu.
-      if(await apply.count()!==1 || !await apply.isVisible() || !await apply.isEnabled()) throw Error('Exact Apply control unavailable');
-      await apply.press('Enter');
+      await applyEmerald(menu,page);
     }else if(index===2){
       const targets=(await dateRows(menu)).filter(item=>item.value===scope.window);
       if(targets.length!==1)throw Error('Exact enabled date filter not available: '+scope.window);

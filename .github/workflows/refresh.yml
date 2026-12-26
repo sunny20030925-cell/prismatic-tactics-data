@@ -44,17 +44,29 @@ jobs:
         run: |
           npm install --ignore-scripts --no-audit --no-fund
           npx playwright install --with-deps chromium
+      - name: Test before any capture
+        id: validation
+        if: steps.cadence.outputs.due == 'true'
+        run: npm test
       - name: Read public rendered source
-        if: steps.cadence.outputs.due == 'true'
-        run: |
-          npm test
-          npm run collect
+        if: steps.cadence.outputs.collect == 'true'
+        run: npm run collect
       - name: Save the cycle archive and any eligible full-patch candidate
-        if: steps.cadence.outputs.due == 'true'
+        if: steps.cadence.outputs.collect == 'true'
         run: |
           git add -- data/current.json data/archive/
           if git diff --cached --quiet; then exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -m 'Archive public TFT observation and retain latest complete patch'
+          git push
+      - name: Preserve separate date-labelled chart columns
+        if: "!cancelled() && steps.validation.outcome == 'success' && steps.cadence.outputs.charts == 'true'"
+        run: |
+          node trends.mjs
+          git add -- 'data/archive/*/daily/*.json'
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Preserve daily TFT chart evidence outside release inputs'
           git push
