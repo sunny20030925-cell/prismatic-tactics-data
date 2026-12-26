@@ -166,7 +166,7 @@ function mockTools(envelope, options = {}) {
 }
 
 test('pure SHA-256 matches Node crypto for Unicode, padding boundaries, and large JSON without host crypto', () => {
-  assert.deepEqual(Object.keys(moduleObject.exports).sort(), ['runNativeIngest', 'validateEnvelope']);
+  assert.deepEqual(Object.keys(moduleObject.exports).sort(), ['runNativeIngest', 'validHolder', 'validateEnvelope']);
   const base = fixture(); base.sources.comps.notes = '';
   const baseBytes = Buffer.byteLength(JSON.stringify(base.sources), 'utf8');
   const paddingCases = [55, 56, 63, 0, 1].map(remainder => 'a'.repeat((remainder - baseBytes % 64 + 64) % 64));
@@ -569,4 +569,26 @@ test('one-off rank batch neither moves the regular date nor overwrites a complet
   assert.equal(check('2026-12-29T12:30').batch,'2026-12-29');
   assert.equal(check('2026-12-29T12:30').ranks.length,12);
   assert.equal(check('2027-01-01T12:30').batch,'2027-01-01');
+});
+import {fromArchive} from '../rank-save.mjs';
+test('archived rank replay keeps original capture and rejects wrong rank, hash and stale data',()=>{
+  const input=rankedInput('Gold'),batch='extra-2026-12-15', {record}=prepareRank(input,batch);
+  const replay=(rank='Gold',now=NOW)=>fromArchive(record,input.scope,batch,rank,now);
+  assert.equal(replay().sha256,record.capture.sha256);
+  assert.throws(()=>replay('Silver'));
+  assert.throws(()=>replay('Gold',Date.parse(record.capture.finishedAt)+86400000));
+  record.capture.sources.items.rows.pop();assert.throws(()=>replay());
+});
+test('only three observed zero-rounded special items with matching blank cell evidence may disclose missing holders',()=>{
+  const {validHolder}=moduleObject.exports;
+  for(const id of ['da_zekesherald','da_chaliceofpower','da_randuinsomen']){
+    const row={id,kind:'special',base:null,holderStatus:'not-rendered',holders:[],pickRate:0,games:10};
+    const evidence={sources:{items:{compsAnalyzed:5000000}},evidence:{items:{identities:[{index:0,sourceId:id,sourceLinks:[]}]}}};
+    assert.equal(validHolder(row,0,evidence),true);
+    for(const patch of [{kind:'artifact'},{base:'other'},{games:0},{holders:undefined},{id:'other'},{holderStatus:undefined},{pickRate:1},{games:5000},{holders:['invented']}]){
+      assert.equal(validHolder({...row,...patch},0,evidence),false);
+    }
+    evidence.evidence.items.identities[0].sourceLinks.push('observed');
+    assert.equal(validHolder(row,0,evidence),false);
+  }
 });

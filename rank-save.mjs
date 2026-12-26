@@ -24,11 +24,22 @@ export function prepareRank(input,batch){
   const full=proof.marginMs>=0&&(!prior||Date.parse(prior)>=Date.parse(proof.conservativeLowerBound));
   const summary={...describe(capture,cycle,full),rank,batch,extra};
   let candidate=null;
-  if(!summary.unavailableItemHolders.length){
+  if(capture.sources.items.rows.every((row,i)=>bridge.validHolder(row,i,capture))){
     candidate={...capture,publicationStatus:'collected-awaiting-site-cross-validation',publicationMode:'rolling-seven-day',fullPatchEligible:full};
     bridge.validateEnvelope(candidate,{now:Date.parse(candidate.finishedAt),supportedPatch:scope.patch,rank});
   }
   return {record:{archiveVersion:1,summary,capture},candidate};
+}
+// Revalidate an already preserved batch after a parser correction without
+// restamping observations or overwriting its immutable archive.
+export function fromArchive(record,scope,batch,rank,now=Date.now()){
+  const {capture:c,summary:s}=record;
+  if(record.archiveVersion!==1||c.publicationStatus!=='archive-only'||s.batch!==batch||
+    c.scope.rank!==rank||c.patch!==scope.patch||s.cycle.path!==archivePath(scope,batch,rank)||
+    s.sourceSHA256!==c.sha256||digest(c.sources)!==c.sha256||s.additive!==false)throw Error('Rank archive mismatch');
+  const candidate={...c,publicationStatus:'collected-awaiting-site-cross-validation',publicationMode:'rolling-seven-day',fullPatchEligible:s.fullPatchEligible};
+  bridge.validateEnvelope(candidate,{rank,now,supportedPatch:scope.patch});
+  return candidate;
 }
 async function read(file){try{return JSON.parse(await readFile(file,'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e}}
 async function write(file,value,replace=false){

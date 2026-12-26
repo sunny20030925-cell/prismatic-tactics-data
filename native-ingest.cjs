@@ -130,6 +130,15 @@ function rankDetails(rank){
   return {key:rank==='All Ranks'?'all':rank==='Emerald+'?'emerald-plus':rank.toLowerCase(),
     members:rank==='All Ranks'?rankedTiers:rank==='Emerald+'?rankedTiers.slice(5):[rank]};
 }
+function validHolder(row,index,envelope){
+  if(!Array.isArray(row.holders))return false;
+  if(row.holders.length)return !row.holderStatus;
+  const proof=envelope.evidence?.items?.identities?.[index];
+  return row.holderStatus==='not-rendered'&&row.kind==='special'&&row.base===null&&row.pickRate===0&&
+    ['da_zekesherald','da_chaliceofpower','da_randuinsomen'].includes(row.id)&&
+    Number.isSafeInteger(row.games)&&row.games>0&&Math.round(row.games*1000/envelope.sources.items.compsAnalyzed)===0&&
+    proof?.index===index&&proof.sourceId===row.id&&Array.isArray(proof.sourceLinks)&&!proof.sourceLinks.length;
+}
 function checkedRolling(envelope,rank) {
   const members=rankDetails(rank).members;
   ensure(envelope.scope.window==='Last 7 Days'&&same(envelope.scope.rankMembers,members)&&envelope.scope.rank===rank,
@@ -143,7 +152,7 @@ function checkedRolling(envelope,rank) {
       'COLLECTOR_WRONG_SCOPE','Unverified rank menu '+kind);
   }
   for(const kind of ['comps','paths','units','items'])ensure(same(envelope.sources[kind].rankMembers,members),'COLLECTOR_WRONG_SCOPE','Wrong raw rank members');
-  ensure(envelope.sources.items.rows.every(i=>!i.holderStatus&&Array.isArray(i.holders)&&i.holders.length>0),'COLLECTOR_MISSING_HOLDERS','Incomplete holder list');
+  ensure(envelope.sources.items.rows.every((i,n)=>validHolder(i,n,envelope)),'COLLECTOR_MISSING_HOLDERS','Missing holder without reviewed same-row evidence');
 }
 function verifyCoverage(envelope, times) {
   const evidence = envelope.evidence, patch = envelope.patch, window = envelope.scope.window;
@@ -525,4 +534,4 @@ async function runNativeIngest({tools, onProgress, now, rank='Emerald+'} = {}) {
   }
 }
 
-module.exports = {validateEnvelope, runNativeIngest};
+module.exports = {validateEnvelope, runNativeIngest, validHolder};

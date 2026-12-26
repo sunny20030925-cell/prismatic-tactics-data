@@ -105,7 +105,10 @@ export async function applyEmerald(menu,page,rank='Emerald+') {
     for(const row of await readRanks(menu)){
       if(row.checked===enabled||desired.has(row.label)!==enabled)continue;
       const chip=menu.getByRole('menuitem').filter({has:page.locator('.FilterCheckboxText').filter({hasText:new RegExp('^'+row.label+'$')})});
-      await chip.click();
+      if(await chip.count()!==1||!await chip.isVisible()||!await chip.isEnabled())throw Error('Unavailable rank '+row.label);
+      // Same accessible menu operation as Apply. Fixed ads can cover the last row.
+      await chip.press('Enter');
+      if((await selectedRanks(menu)).includes(row.label)!==enabled)throw Error('Rank did not toggle '+row.label);
     }
   }
   const got=await selectedRanks(menu);

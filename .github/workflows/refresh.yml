@@ -45,7 +45,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: node rank-plan.mjs
       - uses: actions/setup-node@v4
-        if: steps.cadence.outputs.charts == 'true'
+        if: steps.cadence.outputs.charts == 'true' || steps.plan.outputs.batch == 'extra-2026-12-27'
         with:
           node-version: '22'
       - name: Install public browser package
@@ -57,6 +57,19 @@ jobs:
         id: validation
         if: steps.cadence.outputs.charts == 'true'
         run: npm test
+      - name: Revalidate today's extra archives without recollecting completed ranks
+        if: steps.plan.outputs.batch == 'extra-2026-12-27'
+        env:
+          TFT_BATCH: ${{ steps.plan.outputs.batch }}
+        run: |
+          npm test
+          node replay.mjs
+          git add -- data/
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Promote checked same-day rank archives for independent site testing'
+          git push
       - name: Preserve separate date-labelled chart columns
         if: "!cancelled() && steps.validation.outcome == 'success' && steps.cadence.outputs.charts == 'true'"
         run: |
