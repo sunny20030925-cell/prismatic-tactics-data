@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {daysForCycle,checkGroup,groups,saveDay,verifyDay,dailyPath,digest,titleDate} from '../daily.mjs';
+import {chartIdentity,daysForCycle,checkGroup,groups,saveDay,verifyDay,dailyPath,digest,titleDate} from '../daily.mjs';
 function sample(){
   const date='2026-12-26',patch='19.2b',dayLabel=titleDate(date);
   const evidence={patch,startedAt:'2026-12-19T00:00:00.032Z'};
-  const point={icon:'example.png',name:'Example',values:{'Avg Place':'3.50','Top 4 Rate':'60.0%','Win Rate':'15.5%','Pick Rate':'1.4%','Top 4 Share':'0.20%','Win Share':'0.3%',Games:'2,200'}};
+  const point={entity:'DA_Example19',icon:'example.png',name:'Example',values:{'Avg Place':'3.50','Top 4 Rate':'60.0%','Win Rate':'15.5%','Pick Rate':'1.4%','Top 4 Share':'0.20%','Win Share':'0.3%',Games:'2,200'}};
   const charts=Object.fromEntries(groups.map(key=>[key,{label:dayLabel,patch,total:1,points:[structuredClone(point)],missing:[]}]));
   return {date,dayLabel,patch,source:'https://www.metatft.com/trends',queue:'Ranked',rank:'Emerald+',patchAtStart:evidence,
     patchAtFinish:evidence,charts,chartsSHA256:digest(charts),publicationStatus:'archive-only',additive:false,fullPatchEligible:false};
@@ -47,4 +47,15 @@ test('daily replays never overwrite a day or write the release candidate',async 
   assert.deepEqual(await saveDay(r,temp),receipt);
   assert.equal(JSON.parse(await readFile(receipt.file,'utf8')).charts.Traits.points[0].values.Games,'2,200');
   await assert.rejects(readFile(join(temp,'current.json')),{code:'ENOENT'});
+});
+test('identical trait names preserve distinct source points but the same entity cannot recur',()=>{
+  const group=sample().charts.Traits,p=group.points[0];
+  p.name='5 True Damage';p.icon='da_truedamage19.png';
+  p.entity=chartIdentity('url(#clip-DA_TrueDamage19_6-2|19.2|b)','19.2b');
+  group.points.push({...p,entity:chartIdentity('url(#clip-DA_TrueDamage19_5-2|19.2|b)','19.2b')});
+  group.total++;
+  assert(checkGroup(group));
+  group.points[1].entity=chartIdentity('url(#clip-DA_TrueDamage19_6-3|19.2|b)','19.2b');
+  assert.throws(()=>checkGroup(group),/Duplicate/);
+  assert.throws(()=>chartIdentity('url(#clip-DA_TrueDamage19_6-2|19.2|a)','19.2b'));
 });

@@ -20,6 +20,13 @@ export function daysForCycle(cycle,at) {
 }
 export const groups=['Units','Normal Item','Artifact Item','Radiant Item','Emblem','Trait Item','Traits'];
 
+// Distinct trait curves can share both the name and the icon. Ignore
+// the relative day suffix when comparing the rendered chart identities.
+export function chartIdentity(clip,patch) {
+  const match=/^url\(#clip-([^|]+)-([1-9]\d*)\|(19\.\d+)\|([a-z]?)\)$/.exec(clip);
+  if(!match||match[3]+match[4]!==patch||!match[1].trim())throw Error('Invalid chart point '+clip);
+  return match[1];
+}
 export function parsePoint(point) {
   const {name,icon,values}=point;
   if(!name?.trim()||!icon?.trim()||!values)throw Error('Missing tooltip identity');
@@ -38,7 +45,8 @@ export function checkGroup({total,points,missing}) {
   const ids=new Set();
   for(const p of points){
     parsePoint(p);
-    const key=JSON.stringify([p.name,p.icon]);
+    if(!p.entity?.trim())throw Error('Missing chart entity');
+    const key=p.entity.toLowerCase();
     if(ids.has(key))throw Error('Duplicate tooltip '+p.name);
     ids.add(key);
   }

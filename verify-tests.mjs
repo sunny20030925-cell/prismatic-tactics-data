@@ -23,5 +23,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (run.stdout) process.stdout.write(run.stdout);
   if (run.stderr) process.stderr.write(run.stderr);
   if (run.status !== 0) throw run.error || Error('Collector tests failed');
-  requireFullSuite(run.stdout, 91);
+  requireFullSuite(run.stdout, 92);
 }

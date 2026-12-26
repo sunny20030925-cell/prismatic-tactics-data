@@ -4,7 +4,7 @@ import {existsSync,readFileSync} from 'node:fs';
 import {applyEmerald,waitForCompPopulation} from './filters.mjs';
 import {cycleAt} from './cadence.mjs';
 import {fetchPatchEvidence,assertSamePatchEvidence} from './coverage.mjs';
-import {groups,daysForCycle,dailyPath,titleDate,saveDay,digest,parsePoint,checkGroup,verifyDay} from './daily.mjs';
+import {chartIdentity,groups,daysForCycle,dailyPath,titleDate,saveDay,digest,parsePoint,checkGroup,verifyDay} from './daily.mjs';
 
 const scope=JSON.parse(readFileSync('scope.json','utf8'));
 const {patch,rank,queue}=scope;
@@ -118,7 +118,7 @@ async function readPoint(node) {
           row.querySelector('.TrendsPointTooltipValue').innerText.trim()]));
         return {name,icon,values};
       },node);
-      if(point)return parsePoint(point);
+      if(point)return {...parsePoint(point),entity:chartIdentity(node.clip,patch)};
       if(pass<3)await page.waitForTimeout(45);
     }
   }
