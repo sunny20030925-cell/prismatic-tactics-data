@@ -592,3 +592,45 @@ test('only three observed zero-rounded special items with matching blank cell ev
     assert.equal(validHolder(row,0,evidence),false);
   }
 });
+test('suspended complete staging with or without a receipt continues the exact checkpoint without new stages',async()=>{
+  for(const batch of [0,4]){
+    const resume={status:'collecting',next:'finalize_refresh',verification:batch?proof('testing',batch):null,updated_at:new Date(NOW-310000).toISOString()};
+    const mock=mockTools(fixture(),{resume,steps:through23(batch+1)});
+    const r=await runNativeIngest(mock);
+    assert.equal(r.result,'published');
+    assert.equal(mock.calls.filter(c=>c.name==='finalize_refresh').length,24-batch);
+    assert.equal(mock.calls.filter(c=>c.name==='fetch_file').length,1);
+    assert(!mock.calls.some(c=>['stage_source','continue_refresh'].includes(c.name)));
+  }
+});
+test('lost acknowledgement reads the same proven batch and never executes it twice',async()=>{
+  const mock=mockTools(fixture(),{steps:through23()});
+  const fn=mock.tools[NAMES.finalize_refresh];let times=0;
+  mock.tools[NAMES.finalize_refresh]=async a=>{
+    const r=await fn(a);return ++times===2?{isError:true,content:[]}:r;
+  };
+  const r=await runNativeIngest(mock);
+  assert.equal(r.result,'published');assert.equal(times,24);
+  assert.equal(mock.calls.filter(c=>c.name==='read_refresh_status').length,2);
+  assert(mock.calls.filter(c=>c.name==='finalize_refresh').every(c=>c.args.run_id===r.run_id));
+});
+test('no retry for an unconfirmed source or changed suspended checkpoint',async()=>{
+  const mock=mockTools(fixture(),{resume:step(3),steps:through23(4),readback:s=>({...s,run:{...s.run,status:'collecting',next:'finalize_refresh',updated_at:new Date(NOW-310000).toISOString(),verification:proof('testing',5)}})});
+  mock.tools[NAMES.finalize_refresh]=async()=>({isError:true,content:[]});
+  await assert.rejects(runNativeIngest(mock),e=>e.code==='NATIVE_GATE_STALLED');
+  assert.equal(mock.pointer(),OLD_SNAPSHOT);
+});
+test('a live lease is honored, then the same staged run resumes once with no new page fetch',async()=>{
+  const resume={...step(2),status:'collecting',updated_at:new Date(NOW).toISOString()};
+  const mock=mockTools(fixture(),{resume,steps:through23(3)});
+  const box={exports:{}},delays=[];
+  runInNewContext(code,{module:box,exports:box.exports,setTimeout:(callback,delay)=>{
+    delays.push(delay);mock.setTime(NOW+delay);callback();
+  }});
+  const r=await box.exports.runNativeIngest(mock);
+  assert.deepEqual(delays,[305000]);assert.equal(r.result,'published');
+  assert.equal(mock.calls.filter(c=>c.name==='read_refresh_status').length,2);
+  assert.equal(mock.calls.filter(c=>c.name==='fetch_file').length,1);
+  assert.equal(mock.calls.filter(c=>c.name==='finalize_refresh').length,22);
+  assert(!mock.calls.some(c=>['stage_source','continue_refresh'].includes(c.name)));
+});

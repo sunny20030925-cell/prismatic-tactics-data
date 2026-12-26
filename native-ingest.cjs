@@ -418,7 +418,8 @@ function assertReadback(status, finished, expected, envelope, checked, invocatio
 }
 
 /**
- * Run only with the user's authorized native tools. No retry or alternate URL.
+ * Run only with the user's authorized native tools. No alternate URL.
+ * Recover interrupted finalization only after confirming the same staged run.
  * `now`, if supplied for testing, is a function returning an ISO instant, Date,
  * or millisecond number. `onProgress` receives summaries, never capture bodies.
  */
@@ -484,7 +485,24 @@ async function runNativeIngest({tools, onProgress, now, rank='Emerald+'} = {}) {
     ensure(run.source_mode === undefined || run.source_mode === 'connected-cloud-browser',
       'NATIVE_SOURCE_MODE_CONFLICT', 'The Site switched to automatic-source mode; stop without altering capture times or retrying the fetch.');
     const already = ['published', 'unchanged'].includes(run.status);
-    if (!already && run.status === 'collecting') {
+    const held=r=>r.status==='collecting'&&r.next==='finalize_refresh'&&Array.isArray(r.missing)&&r.missing.length===0;
+    const resumeHeld=async r=>{
+      assertRun(r,runId,expected,ALL_KINDS);
+      const updated=instant(r.updated_at);
+      ensure(held(r)&&Number.isFinite(updated)&&updated<=clock(),'NATIVE_RUN_NOT_READY','Invalid operation timestamp.');
+      const wait=updated+305000-clock(); // Five-minute Site lease plus clock margin
+      if(wait<=0)return r;
+      ensure(typeof setTimeout==='function','NATIVE_LEASE_ACTIVE','Keep the same run and resume after lease expiry.');
+      await progress({phase:'waiting_for_lease',run_id:runId,until:new Date(updated+305000).toISOString()});
+      await new Promise(resolve=>setTimeout(resolve,wait));
+      validateTimes(envelope,clock());
+      const next=(await call('status',{run_id:runId,...rankArgs})).run;
+      assertRun(next,runId,expected,ALL_KINDS);
+      ensure(!held(next)||next.updated_at===r.updated_at,'NATIVE_LEASE_ACTIVE','Another operation took over.');
+      return next;
+    };
+    if(held(run))run=await resumeHeld(run);
+    if (!already && run.status === 'collecting' && !held(run)) {
       const staged = [];
       for (const kind of KINDS) {
         validateTimes(envelope, clock());
@@ -502,16 +520,36 @@ async function runNativeIngest({tools, onProgress, now, rank='Emerald+'} = {}) {
       ensure(run.status === 'ready' && Array.isArray(run.missing) && run.missing.length === 0, 'NATIVE_RUN_NOT_READY', 'All six sources must be complete before finalization.');
       await progress({phase: 'ready', run_id: runId});
     }
-    if (!already) {
+    if (!already && !['published','unchanged'].includes(run.status)) {
       // Resume the same staged sources. Restaging would erase the checkpoint.
       assertRun(run, runId, expected, ALL_KINDS);
-      ensure(['ready','testing','rebuilding'].includes(run.status) && Array.isArray(run.missing) && !run.missing.length,
+      ensure((held(run)||['ready','testing','rebuilding'].includes(run.status)) && Array.isArray(run.missing) && !run.missing.length,
         'NATIVE_RUN_NOT_READY', 'No complete capture to finalize.');
-      let previous = run.status === 'ready' ? null : checkVerification(run);
+      const priorProof=r=>{
+        if(!held(r))return r.status==='ready'?null:checkVerification(r);
+        if(!r.verification)return null;
+        ensure(r.verification.state==='testing','NATIVE_GATE_INVALID','Invalid suspended verification state.');
+        return checkVerification({verification:r.verification,status:r.verification.state,next:r.next});
+      };
+      let previous=priorProof(run),recoveries=0;
       phase = 'finalize';
       do {
         validateTimes(envelope, clock());
-        run = await call('finalize', {run_id: runId});
+        try{run = await call('finalize',{run_id:runId});}
+        catch(e){
+          // A transport interruption can leave either a persisted next batch
+          // or an unfinished lease. Never retry a rejected source or failed test.
+          if(e.code!=='NATIVE_TOOL_ERROR'||e.sourceCode||recoveries>=2)throw e;
+          recoveries++;
+          let live=(await call('status',{run_id:runId,...rankArgs})).run;
+          assertRun(live,runId,expected,ALL_KINDS);
+          if(held(live))live=await resumeHeld(live);
+          if(held(live)){
+            ensure(same(priorProof(live),previous),'NATIVE_GATE_STALLED','The suspended checkpoint changed.');
+            validateTimes(envelope,clock());
+            run=await call('finalize',{run_id:runId});
+          }else run=live;
+        }
         assertRun(run, runId, expected, ALL_KINDS);
         ensure(['testing','rebuilding','published','unchanged'].includes(run.status) && Array.isArray(run.missing) && !run.missing.length,
           'NATIVE_FINALIZE_INCOMPLETE', 'Unexpected state during finalization.');
