@@ -2,6 +2,6 @@
   "name": "prismatic-public-source-collector",
   "private": true,
   "type": "module",
-  "scripts": {"collect": "node collect.mjs", "test": "node --test tests/*.test.mjs"},
+  "scripts": {"collect": "node collect.mjs", "test": "node verify-tests.mjs"},
   "dependencies": {"playwright": "1.56.1"}
 }

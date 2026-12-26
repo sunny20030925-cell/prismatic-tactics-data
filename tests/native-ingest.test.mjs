@@ -19,6 +19,11 @@ const NOW = Date.parse('2026-12-15T01:21:00.000Z');
 const OLD_SNAPSHOT = 's_' + '0'.repeat(40);
 const NEW_SNAPSHOT = 's_' + '1'.repeat(40);
 const BLOB = '2'.repeat(40);
+const release = 'a'.repeat(64);
+function proof(state, batch, repairs=0, totalBatches=24) {
+  return {release, state, total:188, passed:state==='passed'?188:batch*7, failed:state==='rebuilding'?1:0,
+    skipped:0, batches:totalBatches, completed_batches:batch, repairs, checkedAt:new Date(NOW).toISOString()};
+}
 const KINDS = ['comps', 'paths', 'units', 'items', 'artifacts', 'augments'];
 const NAMES = Object.fromEntries(['get_repo', 'fetch_file'].map(name => [name, 'mcp__codex_apps__github_' + name])
   .concat(['read_source_requirements', 'start_refresh', 'stage_source', 'continue_refresh', 'finalize_refresh', 'read_refresh_status']
@@ -107,7 +112,7 @@ function mockTools(envelope, options = {}) {
     default_branch: 'main', visibility: options.private ? 'private' : 'public'}));
   tool('fetch_file', () => ({content: options.content === undefined ? JSON.stringify(original) : options.content, encoding: 'utf-8', sha: BLOB,
     display_url: 'https://github.com/' + REPO + '/blob/main/data/current.json', ...(options.file || {})}));
-  tool('read_source_requirements', () => ({supported_patch: options.supportedPatch || '19.1c', capture_date: '2026-12-15', timezone: 'Asia/Taipei',
+  tool('read_source_requirements', () => ({release_gate:options.noGate?null:'finalize_refresh',supported_patch: options.supportedPatch || '19.1c', capture_date: '2026-12-15', timezone: 'Asia/Taipei',
     queue: 'Ranked', rank: 'Emerald+', source_mode: options.mode || 'connected-cloud-browser'}));
   tool('start_refresh', ({request_id}) => {
     if (run) return run;
@@ -115,10 +120,15 @@ function mockTools(envelope, options = {}) {
       source_mode: options.startMode || 'connected-cloud-browser', snapshot_id: null, completed_at: null, error: null,
       sources: Object.fromEntries(KINDS.map(kind => [kind, {status: 'pending', observed_count: null, captured_at: null}])), missing: [...KINDS]};
     if (options.wrongRun) run.run_id = 'r_' + 'f'.repeat(40);
+    if (options.resume) {
+      run.sources=Object.fromEntries(KINDS.map(kind=>[kind,complete(kind)])); run.missing=[];
+      Object.assign(run,copy(options.resume));
+    }
     if (options.already) {
       run.status = 'published'; run.sources = Object.fromEntries(KINDS.map(kind => [kind, complete(kind)])); run.missing = [];
       run.completed_at = new Date(Date.parse(original.finishedAt) + 1000).toISOString(); run.snapshot_id = NEW_SNAPSHOT;
       pointer = NEW_SNAPSHOT; lastFetch = run.completed_at;
+      run.verification={...proof('passed',24),checkedAt:run.completed_at};
       data = {...data, snapshotId: pointer, runId: run.run_id, observedAt: original.capturedDate, capturedAt: original.sources.comps.capturedAt};
     }
     return run;
@@ -136,6 +146,9 @@ function mockTools(envelope, options = {}) {
   });
   tool('finalize_refresh', () => {
     if (options.finalReady) return run;
+    if (options.steps?.length) return Object.assign(run,copy(options.steps.shift()));
+    run.verification=proof('passed',24,run.verification?.repairs||0);
+    run.error=null;
     run.status = options.unchanged ? 'unchanged' : 'published'; run.completed_at = new Date(clock).toISOString(); lastFetch = run.completed_at;
     if (options.oldCompletion) run.completed_at = new Date(clock - 1000).toISOString();
     if (!options.unchanged) {
@@ -146,7 +159,7 @@ function mockTools(envelope, options = {}) {
   });
   tool('read_refresh_status', ({run_id}) => {
     assert.equal(run_id, run.run_id);
-    const result = {status: run.status, run, data, fallback: null, last_successful_fetch_at: lastFetch, using_bundled_snapshot: options.bundled || false};
+    const result = {release_gate:{release,minimum:182,active_snapshot:copy(run.verification)},status: run.status, run, data, fallback: null, last_successful_fetch_at: lastFetch, using_bundled_snapshot: options.bundled || false};
     return options.readback ? options.readback(copy(result)) : result;
   });
   return {tools, calls, stored, now: () => clock, setTime: value => { clock = value; }, pointer: () => pointer};
@@ -327,4 +340,76 @@ test('19.2 exact separate Baron instances and labelled underfilled early boards 
  assert.throws(()=>validateEnvelope(rehash(a),opts),{code:'COLLECTOR_PATH_INCOMPLETE'});
  path.earlySourceLevels=[4,5,6,7];path.positionInstances.pop();
  assert.throws(()=>validateEnvelope(rehash(a),opts),{code:'COLLECTOR_PATH_INCOMPLETE'});
+});
+
+const step = (batch,repairs=0) => ({
+  status:batch?'testing':'rebuilding',verification:proof(batch?'testing':'rebuilding',batch,repairs),
+  error:batch?null:{code:'REGRESSION_FAILED'},next:'finalize_refresh',
+});
+const through23 = (first=1,repairs=0) => Array.from({length:24-first},(_,i)=>step(i+first,repairs));
+
+test('V44 completes all 24 batches with one capture and one run',async()=>{
+  const mock=mockTools(fixture(),{steps:through23()});
+  const result=await runNativeIngest(mock);
+  const calls=mock.calls.filter(c=>c.name==='finalize_refresh');
+  assert.equal(calls.length,24);
+  assert(calls.every(c=>c.args.run_id===result.run_id));
+  assert.equal(mock.calls.filter(c=>c.name==='fetch_file').length,1);
+  assert.equal(result.readback.run.verification.passed,188);
+});
+
+test('rebuild discards partial progress and completes a fresh full suite',async()=>{
+  const mock=mockTools(fixture(),{steps:[step(1),step(2),step(0,1),...through23(1,1)]});
+  const result=await runNativeIngest(mock);
+  assert.equal(result.readback.run.verification.repairs,1);
+  assert.equal(mock.calls.filter(c=>c.name==='finalize_refresh').length,27);
+  assert.equal(mock.calls.filter(c=>c.name==='stage_source').length,5);
+});
+
+test('interrupted verification resumes with no restaging or repeated capture',async()=>{
+  for(const [batch,repairs] of [[17,0],[0,1]]){
+    const mock=mockTools(fixture(),{resume:step(batch,repairs),steps:through23(batch+1,repairs)});
+    await runNativeIngest(mock);
+    assert.equal(mock.calls.filter(c=>c.name==='finalize_refresh').length,24-batch);
+    assert(!mock.calls.some(c=>c.name==='stage_source'||c.name==='continue_refresh'));
+  }
+});
+
+test('blocked, stalled, regressed, swapped and skipped checks stop immediately',async()=>{
+  for(const [options,code] of [
+    [{noGate:true},'NATIVE_GATE_MISSING'],
+    [{steps:[step(1),step(1)]},'NATIVE_GATE_STALLED'],
+    [{steps:[step(1),step(3)]},'NATIVE_GATE_STALLED'],
+    [{steps:[step(1),{...step(2),verification:{...step(2).verification,release:'c'.repeat(64)}}]},'NATIVE_GATE_STALLED'],
+    [{steps:[step(1),{...step(2),verification:{...step(2).verification,skipped:1}}]},'NATIVE_GATE_INVALID'],
+    [{steps:[step(0,1),step(0,1)]},'NATIVE_GATE_INVALID'],
+    [{steps:[{status:'blocked',error:{code:'REGRESSION_FAILED'}}]},'NATIVE_GATE_BLOCKED'],
+    [{steps:[{...step(1),run_id:'r_'+'f'.repeat(40)}]},'NATIVE_RUN_MISMATCH'],
+    [{steps:[{...step(1),next:'repair_required'}]},'NATIVE_GATE_INVALID'],
+  ]){
+    const mock=mockTools(fixture(),options);
+    await assert.rejects(runNativeIngest(mock),{code});
+    assert.equal(mock.pointer(),OLD_SNAPSHOT);
+  }
+});
+
+test('a stalled capture expires between batches before any additional finalize',async()=>{
+  const mock=mockTools(fixture(),{steps:[step(1)]});
+  const onProgress=e=>{if(e.phase==='verification')mock.setTime(NOW+3*3600000);};
+  await assert.rejects(runNativeIngest({...mock,onProgress}), e=>/STALE|FRESH|EXPIRED/.test(e.code));
+  assert.equal(mock.calls.filter(c=>c.name==='finalize_refresh').length,1);
+  assert.equal(mock.pointer(),OLD_SNAPSHOT);
+});
+
+test('the old active receipt cannot certify an unverified new batch',async()=>{
+  for(const change of [
+    s=>{s.run.verification=null;},s=>{s.run.verification.skipped=1;},
+    s=>{s.run.verification.checkedAt='2026-12-14T00:00:00Z';},
+    s=>{s.release_gate.release='e'.repeat(64);},
+    s=>{s.release_gate.active_snapshot.completed_batches=23;},
+    s=>{s.run.verification.completed_batches=23;},
+  ]){
+    const mock=mockTools(fixture(),{readback:s=>{change(s);return s;}});
+    await assert.rejects(runNativeIngest(mock),e=>/^NATIVE_GATE_/.test(e.code));
+  }
 });

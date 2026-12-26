@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {mkdir, writeFile, rename} from 'node:fs/promises';
 import {dirname} from 'node:path';
 import {relatedRankedPopulation} from './filters.mjs';
-import {verifyPatchCoverage, assertSamePatchEvidence, PATCH_SOURCE_URL} from './coverage.mjs';
+import {verifyPatchCoverage, assertSamePatchEvidence, PATCH_SOURCE_URL, chooseSharedWindow} from './coverage.mjs';
 
 const KINDS = ['comps', 'paths', 'units', 'items', 'augments'];
 const TAIPEI = 'Asia/Taipei';
@@ -26,6 +26,11 @@ export function buildEnvelope({sources, counts, evidence, scope, startedAt, fini
       'BUNDLE_STALE_PATCH_EVIDENCE', 'Patch evidence was not freshly fetched within this run.');
   }
   const finishCoverage = verifyPatchCoverage(scope, scope.window, {patchEvidence:evidence.patchAtFinish, at:new Date(finish)});
+  if(evidence.dateSelection){
+    const {menus,priorStart,selected}=evidence.dateSelection;
+    ensure(selected===scope.window && chooseSharedWindow({...scope,patchEvidence:evidence.patchAtFinish},menus,new Date(finish),priorStart)===scope.window,
+      'BUNDLE_MIXED_FILTERS','Final date evidence differs from the actual selected window.');
+  }
   ensure(KINDS.every(kind => sources[kind]), 'BUNDLE_MISSING_SOURCE', 'All five source captures are required; artifacts are derived later from this item capture.');
   for (const kind of KINDS) {
     const raw = sources[kind];

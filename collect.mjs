@@ -4,9 +4,9 @@ import {resolve} from 'node:path';
 import {collectComps} from './comps.mjs';
 import {collectUnits, collectItems} from './units-items.mjs';
 import {collectAugments} from './augments.mjs';
-import {selectScope} from './filters.mjs';
+import {readDateMenu, selectScope} from './filters.mjs';
 import {saveCapture} from './bundle.mjs';
-import {fetchPatchEvidence, assertSamePatchEvidence, verifyPatchCoverage} from './coverage.mjs';
+import {fetchPatchEvidence, assertSamePatchEvidence, chooseSharedWindow} from './coverage.mjs';
 
 const scope = JSON.parse(await readFile(new URL('./scope.json', import.meta.url), 'utf8'));
 const requirements = JSON.parse(await readFile(new URL('./requirements.json', import.meta.url), 'utf8'));
@@ -17,8 +17,15 @@ for (const kind of ['comps', 'paths', 'units', 'items', 'augments']) {
 }
 const start = Date.now();
 scope.patchEvidence = await fetchPatchEvidence(scope);
-// The known visible maximum window must cover the whole patch before capture.
-verifyPatchCoverage(scope, scope.window, {at:new Date()});
+let priorStart=null;
+try {
+  const previous=JSON.parse(await readFile(new URL('./data/current.json',import.meta.url),'utf8'));
+  if(previous.patch===scope.patch){
+    const {patchAtFinish,dateSelection}=previous.evidence;
+    const earlier=dateSelection?.priorStart;
+    priorStart=earlier && Date.parse(earlier)<Date.parse(patchAtFinish.startedAt) ? earlier : patchAtFinish.startedAt;
+  }
+} catch(error) { if(error.code!=='ENOENT')throw error; }
 const browser = await chromium.launch({headless: true});
 const evidence = {coverage: {}, patchAtStart: scope.patchEvidence};
 let input;
@@ -26,12 +33,23 @@ try {
   const context = await browser.newContext({viewport: {width: 1440, height: 1000}, locale: 'en-US', timezoneId: 'Asia/Taipei'});
   context.setDefaultTimeout(20000);
   const page = await context.newPage();
-  async function open(kind) {
+  async function navigate(kind) {
     const response = await page.goto('https://www.metatft.com/' + kind, {waitUntil: 'domcontentloaded'});
     if (!response?.ok()) throw Error('Source returned HTTP ' + response?.status() + ' for ' + kind);
     const text = await page.locator('body').innerText();
     if (/verify (that )?you are human|access denied|automated (requests|traffic).*blocked/i.test(text)) throw Error('Source requires manual access verification; no retry or bypass');
-    if (kind !== 'augments') evidence.coverage[kind] = await selectScope(page, scope, {compPopulation:true,expectedPopulation:evidence.comps?.header?.denominator??null});
+  }
+  const menus={};
+  for(const kind of ['units','items','comps']){
+    await navigate(kind);
+    menus[kind]=await readDateMenu(page,scope);
+  }
+  console.log(JSON.stringify({patch:scope.patch,startedAt:scope.patchEvidence.startedAt,priorStart,visibleDateOptions:menus}));
+  scope.window=chooseSharedWindow(scope,menus,new Date(),priorStart);
+  evidence.dateSelection={menus,priorStart,selected:scope.window};
+  async function open(kind) {
+    if(kind!=='comps')await navigate(kind);
+    if(kind!=='augments')evidence.coverage[kind]=await selectScope(page,scope,{compPopulation:true,expectedPopulation:evidence.comps?.header?.denominator??null});
   }
   await open('comps');
   const comps = await collectComps(page, {...scope, pathDictionary:requirements.paths.dictionary});

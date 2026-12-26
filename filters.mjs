@@ -1,4 +1,32 @@
-import {assertCurrentPatch,verifyPatchCoverage} from './coverage.mjs';
+import {assertCurrentPatch,verifyPatchCoverage,reviewedWindow} from './coverage.mjs';
+
+async function dateRows(menu) {
+  const rows=menu.getByRole('menuitem');
+  await rows.first().waitFor({state:'visible'});
+  const choices=[];
+  for(const row of await rows.all()){
+    if(!await row.isVisible() || !await row.isEnabled())continue;
+    const label=row.locator('.FilterCheckboxText');
+    const text=await label.count()===1 ? label : row;
+    const value=(await text.innerText()).replace(/\s+/g,' ').trim();
+    if(reviewedWindow(value))choices.push({value,row});
+  }
+  return choices;
+}
+
+export async function readDateMenu(page, scope) {
+  const controls=page.locator('.StatsFilterContainer .FilterElement');
+  await controls.first().waitFor({state:'visible'});
+  await readReviewedFilters(page,scope);
+  await controls.nth(2).click();
+  const menu=page.getByRole('menu');
+  await menu.waitFor({state:'visible'});
+  const choices=(await dateRows(menu)).map(item=>item.value);
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
+  await readReviewedFilters(page,scope);
+  return choices;
+}
 
 export function isReviewedInitialScopeReady(scope, values) {
   if(!Array.isArray(values)||values.length!==4)throw Error('Source filter structure changed');
@@ -87,6 +115,10 @@ export async function selectScope(page, scope, {compPopulation=false,expectedPop
       // advertisement can cover its pointer hit area without hiding the menu.
       if(await apply.count()!==1 || !await apply.isVisible() || !await apply.isEnabled()) throw Error('Exact Apply control unavailable');
       await apply.press('Enter');
+    }else if(index===2){
+      const targets=(await dateRows(menu)).filter(item=>item.value===scope.window);
+      if(targets.length!==1)throw Error('Exact enabled date filter not available: '+scope.window);
+      await targets[0].row.click();
     }else{
       const label=expected[index];
       const target=menu.getByRole('menuitem').filter({has:page.locator('.FilterCheckboxText').filter({hasText:new RegExp('^'+label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$')})});

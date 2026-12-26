@@ -277,7 +277,11 @@ function unwrap(result, tool) {
       continue;
     }
     ensure(object(value), 'NATIVE_TOOL_RESULT_INVALID', tool + ' returned no structured object.');
-    if (value.isError === true || value.error || value.error_code) {
+    // A validation failure is also a persisted run state. Only the Site's
+    // explicit rebuild transition can proceed, after checking the run below.
+    const regression = (tool === TOOL_NAMES.finalize || tool === TOOL_NAMES.start) &&
+      ['rebuilding','blocked'].includes(value.status) && value.error?.code === 'REGRESSION_FAILED';
+    if (value.isError === true || (value.error && !regression) || value.error_code) {
       const detail = object(value.error) ? value.error : value;
       throw Object.assign(new Error(tool + ' failed: ' + String(detail.message || detail.error || detail.code || 'native tool error').slice(0, 500)),
         {code: 'NATIVE_TOOL_ERROR', tool, sourceCode: detail.code || value.error_code || null});
@@ -305,12 +309,42 @@ function expectedSources(envelope) {
 }
 
 function assertRun(run, runId, expected, complete) {
-  ensure(object(run) && run.run_id === runId && !run.error && object(run.sources), 'NATIVE_RUN_MISMATCH', 'Native result is not the expected error-free capture run.');
+  ensure(object(run) && run.run_id === runId && object(run.sources), 'NATIVE_RUN_MISMATCH', 'Native result is not the expected capture run.');
+  ensure(run.status !== 'blocked', 'NATIVE_GATE_BLOCKED', 'Release blocked. Repair the failed check before continuing. ' + String(run.issue || '').slice(0,320));
+  ensure(!run.error || (run.status === 'rebuilding' && run.error.code === 'REGRESSION_FAILED'),
+    'NATIVE_RUN_MISMATCH', 'Unexpected error on this capture run.');
   for (const kind of complete) {
     const source = run.sources[kind];
     ensure(source && source.status === 'complete' && source.observed_count === expected[kind].count && source.captured_at === expected[kind].capturedAt,
       'NATIVE_SOURCE_MISMATCH', 'Native run did not preserve this capture’s count and timestamp: ' + kind);
   }
+}
+
+function checkVerification(run, previous) {
+  const v = run.verification;
+  const rebuilding = run.status === 'rebuilding', testing = run.status === 'testing';
+  ensure(object(v) && /^[a-f0-9]{64}$/.test(v.release) && Number.isFinite(instant(v.checkedAt))
+    && [v.total,v.passed,v.completed_batches,v.batches,v.repairs].every(n => Number.isSafeInteger(n) && n >= 0)
+    && v.skipped === 0 && v.repairs <= 1 && v.failed === (rebuilding ? 1 : 0),
+  'NATIVE_GATE_INVALID', 'Missing or invalid full-suite receipt.');
+  if (rebuilding || testing) ensure(run.next === 'finalize_refresh' && v.state === run.status,
+    'NATIVE_GATE_INVALID', 'No valid instruction to continue the same release.');
+  if (rebuilding) {
+    ensure(v.repairs === 1 && !previous?.repairs && v.completed_batches === 0 && v.passed === 0,
+      'NATIVE_GATE_INVALID', 'A rebuild must discard the failed pass and restart at zero.');
+  } else {
+    ensure(v.total >= 182 && v.batches > 0 && v.completed_batches > 0 && v.passed > 0 &&
+      (testing ? v.passed < v.total && v.completed_batches < v.batches :
+        v.state === 'passed' && v.passed === v.total && v.completed_batches === v.batches),
+    'NATIVE_GATE_INVALID', 'Incomplete batch or full-suite receipt.');
+  }
+  if (previous) {
+    ensure(previous.release === v.release &&
+      (!previous.total || (previous.total === v.total && previous.batches === v.batches)) &&
+      (rebuilding || (v.repairs === previous.repairs && v.completed_batches === previous.completed_batches + 1 && v.passed > previous.passed)),
+    'NATIVE_GATE_STALLED', 'Unexpected change in release, totals, or batch progress.');
+  }
+  return v;
 }
 
 function assertReadback(status, finished, expected, envelope, checked, invocationStarted, already, currentTime) {
@@ -323,6 +357,16 @@ function assertReadback(status, finished, expected, envelope, checked, invocatio
     && Number.isFinite(completed) && completed >= instant(envelope.finishedAt) && completed <= currentTime
     && (already || completed >= invocationStarted),
   'NATIVE_READBACK_UNVERIFIED', 'Run readiness, an old completion, or a superseded result is not this capture’s completed update.');
+  const proof = checkVerification(run);
+  const gate = status.release_gate;
+  ensure(object(gate) && proof.release === gate.release && proof.total >= gate.minimum &&
+    instant(proof.checkedAt) >= instant(envelope.finishedAt) && instant(proof.checkedAt) <= completed &&
+    Object.keys(proof).every(key => proof[key] === finished.verification?.[key]) &&
+    (run.status !== 'published' || (gate.active_snapshot?.release === proof.release &&
+      gate.active_snapshot.state === 'passed' && gate.active_snapshot.total === proof.total &&
+      gate.active_snapshot.passed === proof.total && gate.active_snapshot.failed === 0 && gate.active_snapshot.skipped === 0 &&
+      gate.active_snapshot.batches === proof.batches && gate.active_snapshot.completed_batches === proof.batches)),
+  'NATIVE_GATE_UNVERIFIED', 'Readback did not confirm this capture’s complete release verification.');
   const data = status.data;
   ensure(object(data) && data.snapshotId === run.snapshot_id && data.patch === envelope.patch && same(data.counts, checked.counts)
     && data.scope === [envelope.scope.queue, envelope.scope.rank, envelope.scope.window].join(' / ') && data.artifacts === checked.artifacts
@@ -371,6 +415,8 @@ async function runNativeIngest({tools, onProgress, now} = {}) {
     try { envelope = JSON.parse(file.content); } catch { ensure(false, 'COLLECTOR_JSON_INVALID', 'GitHub capture is not complete JSON.'); }
     phase = 'requirements';
     const requirements = await call('requirements', {});
+    ensure(typeof requirements.release_gate === 'string' && requirements.release_gate.includes('finalize_refresh'),
+      'NATIVE_GATE_MISSING', 'Site does not advertise the required release gate.');
     ensure(requirements.source_mode === undefined || requirements.source_mode === 'connected-cloud-browser',
       'NATIVE_SOURCE_MODE_CONFLICT', 'This single-read native bridge needs the owner-provided capture mode; it cannot restamp a fetch made before an automatic-mode run.');
     const checked = validateEnvelope(envelope, {now: clock(), supportedPatch: requirements.supported_patch});
@@ -399,8 +445,7 @@ async function runNativeIngest({tools, onProgress, now} = {}) {
     ensure(run.source_mode === undefined || run.source_mode === 'connected-cloud-browser',
       'NATIVE_SOURCE_MODE_CONFLICT', 'The Site switched to automatic-source mode; stop without altering capture times or retrying the fetch.');
     const already = ['published', 'unchanged'].includes(run.status);
-    if (!already) {
-      ensure(['collecting', 'ready'].includes(run.status), 'NATIVE_RUN_NOT_READY', 'The capture run cannot accept staged sources.');
+    if (!already && run.status === 'collecting') {
       const staged = [];
       for (const kind of KINDS) {
         validateTimes(envelope, clock());
@@ -417,13 +462,23 @@ async function runNativeIngest({tools, onProgress, now} = {}) {
       assertRun(run, runId, expected, ALL_KINDS);
       ensure(run.status === 'ready' && Array.isArray(run.missing) && run.missing.length === 0, 'NATIVE_RUN_NOT_READY', 'All six sources must be complete before finalization.');
       await progress({phase: 'ready', run_id: runId});
-      // Readiness can be parked indefinitely. Recheck the original capture,
-      // without another fetch or altered timestamps, immediately before commit.
-      validateTimes(envelope, clock());
-      phase = 'finalize';
-      run = await call('finalize', {run_id: runId});
+    }
+    if (!already) {
+      // Resume the same staged sources. Restaging would erase the checkpoint.
       assertRun(run, runId, expected, ALL_KINDS);
-      ensure(['published', 'unchanged'].includes(run.status), 'NATIVE_FINALIZE_INCOMPLETE', 'Finalization did not complete this capture.');
+      ensure(['ready','testing','rebuilding'].includes(run.status) && Array.isArray(run.missing) && !run.missing.length,
+        'NATIVE_RUN_NOT_READY', 'No complete capture to finalize.');
+      let previous = run.status === 'ready' ? null : checkVerification(run);
+      phase = 'finalize';
+      do {
+        validateTimes(envelope, clock());
+        run = await call('finalize', {run_id: runId});
+        assertRun(run, runId, expected, ALL_KINDS);
+        ensure(['testing','rebuilding','published','unchanged'].includes(run.status) && Array.isArray(run.missing) && !run.missing.length,
+          'NATIVE_FINALIZE_INCOMPLETE', 'Unexpected state during finalization.');
+        previous = checkVerification(run, previous);
+        await progress({phase:'verification', run_id:runId, status:run.status, verification:clone(previous)});
+      } while (run.status === 'testing' || run.status === 'rebuilding');
     }
     phase = 'readback';
     const status = await call('status', {run_id: runId});

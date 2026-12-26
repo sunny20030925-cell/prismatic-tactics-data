@@ -103,3 +103,11 @@ test('a relative sample disagreement vetoes a bundle even when its scope labels 
   input.sources.items.compsAnalyzed=10100;
   assert.doesNotThrow(()=>buildEnvelope(input));
 });
+
+test('end-of-run window evidence must still match every ranked source',()=>{
+  const input=fixture();
+  input.evidence.dateSelection={selected:'Full Patch',menus:{comps:['Full Patch'],units:['Full Patch'],items:['Full Patch']}};
+  assert.equal(buildEnvelope(input).scope.window,'Full Patch');
+  input.evidence.dateSelection.menus.items=['Last 7 Days'];
+  assert.throws(()=>buildEnvelope(input),{code:'WINDOW_COVERAGE_UNVERIFIED'});
+});

@@ -5,6 +5,30 @@ const DAY_MS = 86_400_000;
 const MAX_METADATA_BYTES = 16_384;
 const normalize = value => String(value ?? '').replace(/\s+/g, ' ').trim();
 
+// Only the third (date) control may supply these choices. A loading label
+// in the separate patch selector must never count as a full-patch option.
+export function reviewedWindow(label) {
+  if (FULL_PATCH_LABELS.has(label)) return Infinity;
+  const days = Number(/^Last ([1-9]\d*) Days?$/.exec(label)?.[1]);
+  return Number.isSafeInteger(days) && days <= 366 ? days : 0;
+}
+
+export function chooseSharedWindow(scope, menus, at = new Date(), priorStart = null) {
+  const lists = ['comps','units','items'].map(kind => menus[kind]);
+  requireValue(lists.every(list => Array.isArray(list) && list.length > 0),
+    'WINDOW_COVERAGE_UNVERIFIED', 'Missing visible date options on one or more ranked pages.');
+  const choices = lists[0].filter(label => reviewedWindow(label) &&
+    lists.every(list => list.filter(item => item === label).length === 1));
+  requireValue(choices.length, 'WINDOW_COVERAGE_UNVERIFIED', 'No unambiguous shared date option on all three pages.');
+  const window = choices.sort((a,b) => reviewedWindow(b) - reviewedWindow(a))[0];
+  const proof = verifyPatchCoverage({...scope,window}, window, {at});
+  // An earlier start observed for this exact patch may only veto coverage.
+  // It never replaces either of the two live metadata observations.
+  if (priorStart && proof.days) requireValue(Date.parse(priorStart) >= Date.parse(proof.conservativeLowerBound),
+    'WINDOW_COVERAGE_INSUFFICIENT', 'The window omits an earlier observed start of the same patch: ' + priorStart);
+  return window;
+}
+
 function requireValue(value, code, message) {
   if (!value) throw Object.assign(new Error(message), {code});
 }

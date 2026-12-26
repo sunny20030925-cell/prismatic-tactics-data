@@ -8,7 +8,7 @@
 
 統計與原站評級只取自 [MetaTFT 公開頁面](https://www.metatft.com/comps) 已渲染的可見 DOM。每輪重新讀取陣容、過渡路線、英雄、道具及增幅裝置；保留頁面全部可見列、原始評級、名單、星數、格位、熱門裝備與熱門持有者順序，不重算或猜測 MetaTFT 的分級公式。神器由棋室從同批完整道具來源派生，不另外混入別批資料。
 
-統計表的已審查範圍是 `Ranked / Emerald+ / 19.1c / Last 7 Days`。增幅裝置是頁面明示的 `Set 19 · MetaTFT Esports Team` 編輯評級，沒有勝率或統計分母；不把它冒充成同範圍的勝率統計。
+統計表的已審查範圍是 `Ranked / Emerald+ / 19.2b，日期選單以當次三頁共同可用選項為準`。增幅裝置是頁面明示的 `Set 19 · MetaTFT Esports Team` 編輯評級，沒有勝率或統計分母；不把它冒充成同範圍的勝率統計。
 
 `requirements.json` 只供識別、分類與效果對照。每輪日期、數值、分母、排名、DOM 獨立筆數及必要的別名 tooltip 都重新觀察。Seraphine 的過渡盤面保留 Indie、Rising Star、Superstar 原始鍵與 trait 證據，泛用最終頭像不被當成確切形態。未知身分、同盤重複實體或新補丁必須先審查，不能拿舊值補齊。
 
@@ -16,7 +16,7 @@
 
 唯一不由頁面 DOM 取得的資料是 [MetaTFT 公開小補丁資訊](https://api-hc.metatft.com/tft-stat-api/patch)。開始與完成擷取時，各做一次普通匿名 GET，記錄實際回應中的 `patch`、`b_patch_version`、精確 `start` 與取得時間。兩次補丁及起點必須一致，且與頁面實際顯示的補丁一致。來源拒絕、schema 改變或時間不合法就停止，不用公告日期代替。
 
-2026-12-15 有人操作確認的日期選單只有 `Last 1 Days` 至 `Last 7 Days`；本程式沒有假設可選 14、30 天或 Full Patch。對實際顯示的 `Last N Days`，同時考慮滾動 N 天與包含當天的 N 個日曆日，使用較晚的保守下界：
+每次採集先讀取英雄、裝備及陣容頁的日期選單，保留三頁都能實際選取且標籤明確的選項。優先使用整版選項，其次選共同最長的日期範圍。對頁面顯示的 `Last N Days`，同時考慮滾動 N 天與包含當天的 N 個日曆日。以下計算取兩者較晚的下界。
 
 ```text
 rollingLowerBound        = observationTime - N × 24 hours
@@ -29,7 +29,7 @@ wholePatchCovered        = exactPatchStart >= conservativeLowerBound
 
 已觀察到的 `19.1c` 精確起點為 `2026-12-09T04:01:30.447Z`。依上述保守證明，Last 7 Days 最晚可在 **2026-12-15 12:01:30.447 台北時間**通過；再晚 1 毫秒就不足以證明涵蓋整個小補丁。**2026-12-17 若仍是 19.1c，必須回報 `WINDOW_COVERAGE_INSUFFICIENT` 並保留最後完整輸出。** 這是來源可選範圍的限制，排程不會自動消除它。若來源改版，`scope.json` 與身分／機制字典也需重新審查；程式不會偷偷選回舊補丁。
 
-`coverage.mjs` 支援實際觀察到的完整補丁標籤供將來審查，但目前設定固定使用已觀察的 Last 7 Days，沒有製造或選擇不存在的選項。
+若上一次同版資料有更早的精確起點，日期選項也必須涵蓋該時間。保留這筆較早的證據只用來排除不完整的範圍。發布時仍然必須有本輪的兩筆版本證據。缺少可用範圍就保留舊檔，由下次例行更新重新查驗。
 
 ## 完整性與失敗行為
 
@@ -63,15 +63,7 @@ wholePatchCovered        = exactPatchStart >= conservativeLowerBound
 
 ## 已完成的離線驗證
 
-執行方式：
-
-```sh
-node --test tests/*.test.mjs
-```
-
-目前完整測試為 **49 個通過、0 個失敗**，包含 collector 的 41 個與原生匯入橋接的 8 個；collector 另有 12 個 `.mjs` 語法檢查通過。測試涵蓋真實 schema 的識別與數值解析、展開數不等於總筆數、獨立 DOM ID census 的漏列／重複／變動反例、分母載入與歧義狀態、Current Patch 載入標籤必須解析為實際補丁、五個互相獨立且未啟用篩選的道具分類、裝備圖框、來源分母、部分持有者名單、重疊列衝突、過渡格位、Seraphine 身分、增幅別名完整效果、跨午夜、精確補丁起點、涵蓋臨界毫秒、12/17 範圍不足、HTTP 403 停止、保留舊檔、三天跨月相位及公開標準 runner 限制。橋接另驗證 Unicode SHA-256、僅讀一次來源、完整六表順序、新鮮度、原生工具錯誤與發布後回讀，拒絕把 ready 或舊 run 當成新成功。
-
-這些是純解析、離線輸入與模擬 fetch 的檢查；沒有啟動 Playwright、沒有擷取本輪新統計、沒有觸發 GitHub 或其他外部服務。未安裝瀏覽器依賴也可執行純測試。
+每次採集前執行 `npm test`，由 `verify-tests.mjs` 執行所有測試並核對結果。測試總數不足、未通過、跳過、取消、待辦或缺少摘要都會停止採集。離線測試通過不代表即時來源符合要求。
 
 ## 實際擷取驗收與匯入邊界
 
@@ -92,6 +84,8 @@ node --test tests/*.test.mjs
 ## 原生連接匯入
 
 `native-ingest.cjs` 不使用 Node、檔案系統、HTTP 或瀏覽器；由既有 ChatGPT GitHub 與棋室連接執行。背景任務固定載入已審查的 commit 與 blob SHA，不能從可變的 main 載入執行程式。模組只讀一次 `main/data/current.json`，驗證公開庫、真實同日且兩小時內來源、SHA-256、完整 DOM census、分母與整補丁涵蓋證據，再循序提交五份原始表，從同批 items 派生 artifacts，最後發布並回讀確切 run。
+
+匯入時，沿用同一個批次呼叫 `finalize_refresh`。收到 `testing` 後核對進度並繼續，收到 `rebuilding` 只接受從零開始的重測。每批重查新鮮度。中斷後，以同一份尚未過期的資料重新進入，可從上次完成的批次接續。遇到阻擋、進度異常或缺少驗收證據就停止，修正問題後才可再驗收。完成時回讀該批驗收、快照與六表紀錄。
 
 入口為 `runNativeIngest({tools, onProgress})`，正式執行不傳測試時鐘。`published` 是本輪發布，`unchanged` 是新抓資料通過檢查但內容未變，`already_current` 是同份 capture 已處理；後兩者不重寫舊快照的顯示日期。例行執行不需 `gh auth login`、使用者電腦、瀏覽器擴充或公開的棋室寫入密鑰，也不需重新部署網站。這條路徑使用棋室既有 stage_source 模式，未啟用 `PUBLIC_CAPTURE_URL`。
 
