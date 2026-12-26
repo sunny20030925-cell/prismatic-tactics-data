@@ -49,12 +49,12 @@ jobs:
         run: |
           npm test
           npm run collect
-      - name: Save only the complete public capture
+      - name: Save the cycle archive and any eligible full-patch candidate
         if: steps.cadence.outputs.due == 'true'
         run: |
-          git add data/current.json
+          git add -- data/current.json data/archive/
           if git diff --cached --quiet; then exit 0; fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'Refresh complete public TFT source data'
+          git commit -m 'Archive public TFT observation and retain latest complete patch'
           git push

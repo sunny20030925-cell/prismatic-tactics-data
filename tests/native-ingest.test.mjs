@@ -413,3 +413,104 @@ test('the old active receipt cannot certify an unverified new batch',async()=>{
     await assert.rejects(runNativeIngest(mock),e=>/^NATIVE_GATE_/.test(e.code));
   }
 });
+
+import {measureWindow} from '../coverage.mjs';
+import {prepareCycle, persistCycle, latestFull} from '../archive.mjs';
+import {cycleAt,shouldCollect} from '../cadence.mjs';
+import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+function sampleCycle(whole=false) {
+  const e=fixture();
+  const scope={...e.scope,patch:e.patch,retrievedDate:e.capturedDate,timezone:'Asia/Taipei',anchorDate:'2026-12-11',
+    intervalDays:3,collectorLocalTime:'12:30',patchEvidence:e.evidence.patchAtStart};
+  const menus={};
+  if(!whole)for (const p of [e.evidence.patchAtStart,e.evidence.patchAtFinish])
+    p.startedAt=p.metadata.start='2026-12-06T02:00:00.000Z';
+  for (const k of ['comps','units','items']) {
+    menus[k]=[scope.window];
+    e.sources[k].compsAnalyzed=e.evidence[k].header.denominator=10000;
+    e.evidence.coverage[k]=measureWindow(scope,scope.window,{at:'2026-12-15T01:00:30.000Z'});
+  }
+  e.evidence.dateSelection={menus,selected:scope.window};
+  return {...e,scope,counts:e.independentCounts};
+}
+
+test('late capture belongs to the missed three-day cycle without changing observation time',()=>{
+  const input=sampleCycle(),{record,candidate}=prepareCycle(input);
+  assert.equal(candidate,null);
+  assert.equal(record.summary.cycle.date,'2026-12-14');
+  assert.equal(record.summary.windowIncludesCycle,true);
+  assert.equal(record.summary.lateCapture,true);
+  assert.equal(record.summary.capturedDate,'2026-12-15');
+  assert.equal(record.summary.additive,false);
+  assert.equal(record.summary.exactHistoricalReplay,false);
+  assert.equal(record.capture.sources.comps.capturedAt,input.sources.comps.capturedAt);
+  assert.equal(record.summary.counts.earlyBoards,8);
+  assert.equal(record.summary.counts.artifacts,1);
+  assert.throws(()=>validateEnvelope(record.capture,{now:NOW,supportedPatch:'19.1c'}),{code:'COLLECTOR_SCHEMA_INVALID'});
+  assert.throws(()=>latestFull(null,record.capture),/never/);
+});
+
+test('integrity checks remain mandatory when a rolling archive cannot be published',()=>{
+  for(const corrupt of [
+    v=>{v.sources.units.window='Last 3 Days';},v=>{v.evidence.items.header.denominator=1;},
+    v=>{v.sources.paths.rows[0].positions=[];},v=>{v.sources.paths.rows[0].early.pop();},
+    v=>{v.evidence.coverage.items.window='Full Patch';},v=>{v.counts.augments++;},
+    v=>{v.evidence.patchAtFinish.startedAt='2026-12-05T00:00:00.000Z';},
+    v=>{v.sources.paths.rows.pop();},v=>{v.sources.comps.rows.push(v.sources.comps.rows[0]);},
+    v=>{v.sources.items.rows[1].kind='normal';},v=>{delete v.evidence.dateSelection;},
+  ]) {
+    const input=sampleCycle();corrupt(input);assert.throws(()=>prepareCycle(input));
+  }
+});
+
+test('archive writes are idempotent and cannot mutate the last complete file',async t=>{
+  const path=await mkdtemp(join(tmpdir(),'tft-cycles-'));
+  t.after(()=>rm(path,{recursive:true,force:true}));
+  const pointer=join(path,'current.json'), previous=JSON.stringify(fixture());
+  await writeFile(pointer,previous);
+  const input=sampleCycle();
+  const result=await persistCycle(input,path);
+  const archive=join(path,result.summary.cycle.path),first=await readFile(archive,'utf8');
+  assert.equal(result.archived,true);assert.equal(result.releaseCandidateUpdated,false);
+  assert.equal((await persistCycle(input,path)).archived,false);
+  assert.equal(await readFile(archive,'utf8'),first);
+  assert.equal(await readFile(pointer,'utf8'),previous);
+  const damaged=JSON.parse(first);damaged.capture.sources.units.rows.pop();
+  await writeFile(archive,JSON.stringify(damaged));
+  await assert.rejects(persistCycle(input,path),/readback/);
+  assert.equal(await readFile(pointer,'utf8'),previous);
+});
+
+test('overlapping full snapshots select a single candidate and never sum denominators',async t=>{
+  const path=await mkdtemp(join(tmpdir(),'tft-full-'));
+  t.after(()=>rm(path,{recursive:true,force:true}));
+  const input=sampleCycle(true);
+  const {candidate,record}=prepareCycle(input);
+  assert.equal(record.summary.fullPatchEligible,true);
+  assert.equal(record.capture.publicationStatus,'archive-only');
+  const older={...candidate,finishedAt:'2026-12-14T00:00:00Z',sha256:'a'.repeat(64)};
+  assert.equal(latestFull(candidate,null),candidate);
+  assert.equal(latestFull(candidate,older),candidate);
+  assert.equal(latestFull(older,candidate),candidate);
+  assert.equal(latestFull(older,candidate).sources.comps.compsAnalyzed,10000);
+  assert.equal((await persistCycle(input,path)).releaseCandidateUpdated,true);
+  assert.equal((await persistCycle(input,path)).releaseCandidateUpdated,false);
+  assert.deepEqual(JSON.parse(await readFile(join(path,'current.json'),'utf8')),candidate);
+});
+
+test('12/26 backfill and 12/29 due date use Taipei time with one recovery check per existing daily run',()=>{
+  const scope={...sampleCycle().scope,patch:'19.2b',anchorDate:'2026-12-14'};
+  const when=new Date('2026-12-26T20:51:00Z');
+  const cycle=cycleAt(scope,when);
+  assert.equal(cycle.path,'archive/19.2b/2026-12-26.json');
+  assert.equal(cycle.from,'2026-12-23T04:30:00.000Z');
+  assert.equal(cycle.to,'2026-12-26T04:30:00.000Z');
+  assert.equal(shouldCollect(scope,'schedule',when,()=>false),true);
+  assert.equal(shouldCollect(scope,'schedule',when,()=>true),false);
+  assert.equal(cycleAt(scope,'2026-12-29T04:29:59Z').date,'2026-12-26');
+  assert.equal(cycleAt(scope,'2026-12-29T04:30:00Z').date,'2026-12-29');
+  assert.equal(cycleAt(scope,'2027-01-01T04:30:00Z').date,'2027-01-01');
+});

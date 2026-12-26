@@ -1,4 +1,4 @@
-import {assertCurrentPatch,verifyPatchCoverage,reviewedWindow} from './coverage.mjs';
+import {assertCurrentPatch,measureWindow,reviewedWindow} from './coverage.mjs';
 
 async function dateRows(menu) {
   const rows=menu.getByRole('menuitem');
@@ -144,5 +144,5 @@ export async function selectScope(page, scope, {compPopulation=false,expectedPop
   const values=await readReviewedFilters(page,scope);
   if(JSON.stringify(values.map(x=>x.replace(/\s/g,'')))!==JSON.stringify(expected.map(x=>x.replace(/\s/g,''))))throw Error('Filter selection did not take effect');
   if(expectedPopulation!==null) await waitForCompPopulation(()=>readCompCount(page),{expectedPopulation});
-  return verifyPatchCoverage(scope,values[2],{observedPatch:values[1],at:new Date()});
+  return measureWindow(scope,values[2],{observedPatch:values[1],at:new Date()});
 }

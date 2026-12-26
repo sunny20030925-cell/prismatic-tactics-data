@@ -1,12 +1,11 @@
 import {chromium} from 'playwright';
 import {readFile} from 'node:fs/promises';
-import {resolve} from 'node:path';
 import {collectComps} from './comps.mjs';
 import {collectUnits, collectItems} from './units-items.mjs';
 import {collectAugments} from './augments.mjs';
 import {readDateMenu, selectScope} from './filters.mjs';
-import {saveCapture} from './bundle.mjs';
-import {fetchPatchEvidence, assertSamePatchEvidence, chooseSharedWindow} from './coverage.mjs';
+import {persistCycle} from './archive.mjs';
+import {fetchPatchEvidence, assertSamePatchEvidence, sharedWindow} from './coverage.mjs';
 
 const scope = JSON.parse(await readFile(new URL('./scope.json', import.meta.url), 'utf8'));
 const requirements = JSON.parse(await readFile(new URL('./requirements.json', import.meta.url), 'utf8'));
@@ -45,7 +44,7 @@ try {
     menus[kind]=await readDateMenu(page,scope);
   }
   console.log(JSON.stringify({patch:scope.patch,startedAt:scope.patchEvidence.startedAt,priorStart,visibleDateOptions:menus}));
-  scope.window=chooseSharedWindow(scope,menus,new Date(),priorStart);
+  scope.window=sharedWindow(menus);
   evidence.dateSelection={menus,priorStart,selected:scope.window};
   async function open(kind) {
     if(kind!=='comps')await navigate(kind);
@@ -71,6 +70,4 @@ try {
 } finally {
   await browser.close();
 }
-const complete = await saveCapture(input, resolve('data/current.json'));
-console.log(JSON.stringify({capturedDate: complete.capturedDate, patch: complete.patch, counts: complete.independentCounts,
-  sha256: complete.sha256, status: complete.publicationStatus}));
+console.log(JSON.stringify(await persistCycle(input)));

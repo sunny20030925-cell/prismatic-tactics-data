@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {mkdir, writeFile, rename} from 'node:fs/promises';
 import {dirname} from 'node:path';
 import {relatedRankedPopulation} from './filters.mjs';
-import {verifyPatchCoverage, assertSamePatchEvidence, PATCH_SOURCE_URL, chooseSharedWindow} from './coverage.mjs';
+import {verifyPatchCoverage, assertSamePatchEvidence, PATCH_SOURCE_URL, chooseSharedWindow, sharedWindow, measureWindow} from './coverage.mjs';
 
 const KINDS = ['comps', 'paths', 'units', 'items', 'augments'];
 const TAIPEI = 'Asia/Taipei';
@@ -12,7 +12,10 @@ function ensure(value, code, message) {
 }
 
 /** Check the independently collected sources before replacing any local output. */
-export function buildEnvelope({sources, counts, evidence, scope, startedAt, finishedAt}) {
+export function buildEnvelope(input) { return checkedEnvelope(input, false); }
+export function buildArchiveEnvelope(input) { return checkedEnvelope(input, true); }
+
+function checkedEnvelope({sources, counts, evidence, scope, startedAt, finishedAt}, archive) {
   const start = Date.parse(startedAt), finish = Date.parse(finishedAt);
   ensure(Number.isFinite(start) && Number.isFinite(finish) && finish >= start, 'BUNDLE_TIME_INVALID', 'Missing or reversed actual run timestamps.');
   const date = dateInTaipei(start);
@@ -25,10 +28,13 @@ export function buildEnvelope({sources, counts, evidence, scope, startedAt, fini
     ensure(patch.source === PATCH_SOURCE_URL && patch.patch === scope.patch && Number.isFinite(captured) && captured >= start && captured <= finish,
       'BUNDLE_STALE_PATCH_EVIDENCE', 'Patch evidence was not freshly fetched within this run.');
   }
-  const finishCoverage = verifyPatchCoverage(scope, scope.window, {patchEvidence:evidence.patchAtFinish, at:new Date(finish)});
+  const check = archive ? measureWindow : verifyPatchCoverage;
+  const finishCoverage = check(scope, scope.window, {patchEvidence:evidence.patchAtFinish, at:new Date(finish)});
+  if(archive) ensure(evidence.dateSelection?.menus,'BUNDLE_EVIDENCE_MISSING','Archive needs the rendered menus.');
   if(evidence.dateSelection){
     const {menus,priorStart,selected}=evidence.dateSelection;
-    ensure(selected===scope.window && chooseSharedWindow({...scope,patchEvidence:evidence.patchAtFinish},menus,new Date(finish),priorStart)===scope.window,
+    const choice=archive ? sharedWindow(menus) : chooseSharedWindow({...scope,patchEvidence:evidence.patchAtFinish},menus,new Date(finish),priorStart);
+    ensure(selected===scope.window && choice===scope.window,
       'BUNDLE_MIXED_FILTERS','Final date evidence differs from the actual selected window.');
   }
   ensure(KINDS.every(kind => sources[kind]), 'BUNDLE_MISSING_SOURCE', 'All five source captures are required; artifacts are derived later from this item capture.');
@@ -45,7 +51,7 @@ export function buildEnvelope({sources, counts, evidence, scope, startedAt, fini
     } else {
       ensure(raw.queue === scope.queue && raw.rank === scope.rank && raw.window === scope.window && raw.timezone === TAIPEI,
         'BUNDLE_MIXED_FILTERS', 'Mixed queue, rank, window or timezone: ' + kind);
-      verifyPatchCoverage(scope, raw.window, {patchEvidence:evidence.patchAtFinish, at:new Date(finish)});
+      check(scope, raw.window, {patchEvidence:evidence.patchAtFinish, at:new Date(finish)});
       if (kind !== 'paths') {
         const captured = Date.parse(raw.capturedAt);
         ensure(typeof raw.capturedAt === 'string' && raw.capturedAt.endsWith('+08:00') && Number.isFinite(captured) && captured >= start && captured <= finish,
@@ -70,7 +76,7 @@ export function buildEnvelope({sources, counts, evidence, scope, startedAt, fini
     scope: {queue: scope.queue, rank: scope.rank, window: scope.window},
     startedAt: new Date(start).toISOString(), finishedAt: new Date(finish).toISOString(),
     sha256: createHash('sha256').update(body).digest('hex'), independentCounts: {...counts}, sources, evidence:{...evidence,finishCoverage},
-    publicationStatus: 'collected-awaiting-site-cross-validation',
+    publicationStatus: archive ? 'archive-only' : 'collected-awaiting-site-cross-validation',
     note: 'Artifacts are derived from this exact item capture by the existing site writer. Collection alone does not mean the site was updated.'};
 }
 

@@ -13,14 +13,18 @@ export function reviewedWindow(label) {
   return Number.isSafeInteger(days) && days <= 366 ? days : 0;
 }
 
-export function chooseSharedWindow(scope, menus, at = new Date(), priorStart = null) {
+export function sharedWindow(menus) {
   const lists = ['comps','units','items'].map(kind => menus[kind]);
   requireValue(lists.every(list => Array.isArray(list) && list.length > 0),
     'WINDOW_COVERAGE_UNVERIFIED', 'Missing visible date options on one or more ranked pages.');
   const choices = lists[0].filter(label => reviewedWindow(label) &&
     lists.every(list => list.filter(item => item === label).length === 1));
   requireValue(choices.length, 'WINDOW_COVERAGE_UNVERIFIED', 'No unambiguous shared date option on all three pages.');
-  const window = choices.sort((a,b) => reviewedWindow(b) - reviewedWindow(a))[0];
+  return choices.sort((a,b) => reviewedWindow(b) - reviewedWindow(a))[0];
+}
+
+export function chooseSharedWindow(scope, menus, at = new Date(), priorStart = null) {
+  const window = sharedWindow(menus);
   const proof = verifyPatchCoverage({...scope,window}, window, {at});
   // An earlier start observed for this exact patch may only veto coverage.
   // It never replaces either of the two live metadata observations.
@@ -87,7 +91,7 @@ export function assertSamePatchEvidence(before, after) {
   'PATCH_CHANGED_DURING_CAPTURE', 'The exact current patch or its start changed during capture. Keep the previous complete output.');
 }
 
-export function verifyPatchCoverage(scope, observedWindow, {patchEvidence = scope.patchEvidence, observedPatch = scope.patch, at = new Date()} = {}) {
+export function measureWindow(scope, observedWindow, {patchEvidence = scope.patchEvidence, observedPatch = scope.patch, at = new Date()} = {}) {
   const actual = normalize(observedWindow);
   requireValue(actual === normalize(scope.window), 'WINDOW_SCOPE_CHANGED', 'The selected source window changed.');
   assertCurrentPatch(scope, observedPatch);
@@ -111,10 +115,18 @@ export function verifyPatchCoverage(scope, observedWindow, {patchEvidence = scop
   const rollingLower = instant - days * DAY_MS;
   const latestCalendarLower = instant - (days - 1) * DAY_MS;
   const lower = Math.max(rollingLower, latestCalendarLower);
-  requireValue(start >= lower, 'WINDOW_COVERAGE_INSUFFICIENT',
-    'The visible ' + actual + ' filter cannot prove coverage of the whole ' + scope.patch + ' patch. Exact patch start: ' + patchEvidence.startedAt
-    + '; conservative latest lower bound: ' + new Date(lower).toISOString() + '. Keep the previous complete snapshot; do not invent a longer filter.');
   return {...common, method: 'exact-patch-start-with-conservative-day-bound', days,
     rollingLowerBound: new Date(rollingLower).toISOString(), latestCalendarLowerBound: new Date(latestCalendarLower).toISOString(),
     conservativeLowerBound: new Date(lower).toISOString(), marginMs: start - lower};
+}
+
+
+// Measurement is mandatory for archives too. Only the strict full-patch
+// result can enter the separate publication path.
+export function verifyPatchCoverage(scope, window, options) {
+  const proof = measureWindow(scope, window, options);
+  requireValue(!(proof.marginMs < 0), 'WINDOW_COVERAGE_INSUFFICIENT',
+    'The visible ' + proof.window + ' filter cannot prove coverage of the whole ' + proof.patch +
+    ' patch. Exact patch start: ' + proof.patchStartedAt + '; conservative latest lower bound: ' + proof.conservativeLowerBound);
+  return proof;
 }
