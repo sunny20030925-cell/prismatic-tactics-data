@@ -514,3 +514,11 @@ test('12/26 backfill and 12/29 due date use Taipei time with one recovery check 
   assert.equal(cycleAt(scope,'2026-12-29T04:30:00Z').date,'2026-12-29');
   assert.equal(cycleAt(scope,'2027-01-01T04:30:00Z').date,'2027-01-01');
 });
+
+test('a missing holder list disqualifies even a whole patch from promotion',()=>{
+  const input=sampleCycle(true);
+  Object.assign(input.sources.items.rows[0],{id:'da_zekesherald',kind:'special',pickRate:0,games:1,holders:[],holderStatus:'not-rendered'});
+  const {candidate,record}=prepareCycle(input);
+  assert.equal(candidate,null);assert.deepEqual(record.summary.unavailableItemHolders,['da_zekesherald']);
+  assert.equal(record.summary.fullPatchEligible,false);
+});

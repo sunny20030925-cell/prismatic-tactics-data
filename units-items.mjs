@@ -81,7 +81,10 @@ export function parseStatRow(observed, kind, dictionary, denominator) {
     sourceLinks.push(relatedId);
     links.push(related.id);
   }
-  ensure(links.length > 0 && links.length <= 5, 'TABLE_ROW_INCOMPLETE', 'Missing or changed popular association list: ' + sourceId);
+  const missingHolders = kind==='items' && observed.holderPlaceholder===true &&
+    entry.kind==='special' && pick===0 && observed.links.length===0 &&
+    ['da_zekesherald','da_chaliceofpower','da_randuinsomen'].includes(sourceId);
+  ensure((links.length > 0 || missingHolders) && links.length <= 5, 'TABLE_ROW_INCOMPLETE', 'Missing or changed popular association list: ' + sourceId);
   let row;
   if (kind === 'units') {
     row = [entry.id, tier, avg, win, games, pick, links];
@@ -89,7 +92,8 @@ export function parseStatRow(observed, kind, dictionary, denominator) {
     ensure(entry.name && ITEM_KINDS.has(entry.kind) && (entry.base === null || typeof entry.base === 'string'),
       'TABLE_DICTIONARY_MISSING', 'Unreviewed item classification: ' + sourceId);
     row = {id: entry.id, name: entry.name, kind: entry.kind, base: entry.base, tier,
-      avgPlace: avg, winRate: win, games, pickRate: pick, holders: links};
+      avgPlace: avg, winRate: win, games, pickRate: pick, holders: links,
+      ...(missingHolders ? {holderStatus:'not-rendered'} : {})};
   }
   return {row, sourceId, sourceLinks};
 }
@@ -135,8 +139,8 @@ export function validateItemCategories(chips) {
     'An item category filter is active or changed; do not publish an incomplete all-item table: ' + detail);
 }
 
-async function readVisibleRows(page, kind) {
-  return page.evaluate(kind => {
+async function readVisibleRows(page, kind, reviewed) {
+  return page.evaluate(({kind,reviewed}) => {
     const sourceRows = Array.from(document.querySelectorAll('table tbody tr'));
     const root = document.scrollingElement;
     const viewport = document.documentElement.clientHeight;
@@ -152,20 +156,24 @@ async function readVisibleRows(page, kind) {
       const countOnly = frequency?.cloneNode(true);
       countOnly?.querySelectorAll('.FrequencyPercent').forEach(n => n.remove());
       const img = n => ({src: n.getAttribute('src'), alt: n.alt, classes: n.className});
-      // Empty cells are lazy-load placeholders, not observed zeros.
+      const holders=cells.at(-1)?.querySelector('img.AugmentStatTopUnit');
+      const holderPlaceholder = !holders && kind==='items' && reviewed.includes(index) &&
+        !!cells.at(-1)?.querySelector('.TableBestUnitRow .TableSkeleton');
+      // Never infer a value from a placeholder. Only an explicit archive
+      // gap may remain after the wait and second centered observation.
       if (cells.length !== (kind === 'units' ? 6 : 7) || primary.length !== 1 || !frequency || !pick || !cells[2]?.innerText.trim()
         || !node.querySelector('.StatTierBadge')?.innerText.trim() || !cells[kind === 'units' ? 3 : 4]?.innerText.trim()
-        || !countOnly?.textContent.trim() || !pick.innerText.trim() || !cells.at(-1)?.querySelector('img.AugmentStatTopUnit')) {
+        || !countOnly?.textContent.trim() || !pick.innerText.trim() || (!holders && !holderPlaceholder)) {
         pending.push(index);
         return [];
       }
-      return [{index, primary: img(primary[0]), tier: node.querySelector('.StatTierBadge')?.innerText,
+      return [{index, holderPlaceholder, primary: img(primary[0]), tier: node.querySelector('.StatTierBadge')?.innerText,
         avg: cells[2].innerText, win: cells[kind === 'units' ? 3 : 4]?.innerText,
         games: countOnly?.textContent, pick: pick.innerText,
         links: Array.from(cells.at(-1).querySelectorAll('img.AugmentStatTopUnit')).map(img)}];
     });
     return {rows, pending, count: sourceRows.length, top: root?.scrollTop ?? 0, height: root?.scrollHeight ?? 0, viewport};
-  }, kind);
+  }, {kind,reviewed});
 }
 
 /** Accumulate by independent DOM index; no gap, duplicate or conflicting overlap may pass. */
@@ -195,15 +203,26 @@ async function collectStats(page, scope, kind) {
   const observed = new Map(), scrollPositions = [], counts = new Set();
   await page.evaluate(() => document.scrollingElement?.scrollTo({top: 0, behavior: 'instant'}));
   let bottomSince = null, pendingSince = null;
+  const revisited=new Set(), reviewed=new Set();
   for (let step = 0; step < 1200; step++) {
-    const sample = await readVisibleRows(page, kind);
+    const sample = await readVisibleRows(page, kind, [...reviewed]);
     ensure(sample.viewport > 0 && sample.height > 0, 'TABLE_SCROLL_UNVERIFIED', 'Missing document scrolling geometry.');
     if (scrollPositions.at(-1) !== sample.top) scrollPositions.push(sample.top);
     counts.add(sample.count);
     mergeObservedRows(observed, sample, kind, scope.dictionary, header.denominator, header.count);
     if (sample.pending.length) {
+      bottomSince=null;
       pendingSince ??= Date.now();
-      ensure(Date.now() - pendingSince < 20000, 'TABLE_ROW_INCOMPLETE', 'Visible lazy-loaded rows did not resolve: ' + sample.pending.join(','));
+      const elapsed=Date.now()-pendingSince;
+      if(elapsed>=1500 && !revisited.has(sample.pending[0])){
+        const index=sample.pending[0];revisited.add(index);
+        await page.locator('table tbody tr').nth(index).evaluate(row=>row.scrollIntoView({block:'center',behavior:'instant'}));
+      }
+      if(kind==='items' && elapsed>=20000 && sample.pending.some(idx=>!reviewed.has(idx))){
+        for(const idx of sample.pending)reviewed.add(idx);
+        continue;
+      }
+      ensure(elapsed < 21000, 'TABLE_ROW_INCOMPLETE', 'Visible lazy-loaded rows did not resolve: ' + sample.pending.join(','));
       await page.waitForTimeout(250);
       continue;
     }

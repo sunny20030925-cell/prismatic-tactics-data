@@ -36,6 +36,7 @@ function describe(archive, cycle, eligible) {
     windowIncludesCycle:lower<=Date.parse(cycle.from) && Date.parse(archive.startedAt)>=Date.parse(cycle.to),
     lateCapture:archive.capturedDate!==cycle.date, exactHistoricalReplay:false,
     counts:{...counts,paths:sources.paths.rows.length,earlyBoards:counts.comps*4,artifacts},
+    unavailableItemHolders:sources.items.rows.filter(i=>i.holderStatus).map(i=>i.id),
     populations, fullPatchEligible:eligible, additive:false, sourceSHA256:archive.sha256};
 }
 
@@ -49,7 +50,7 @@ export function prepareCycle(input) {
     candidate=buildEnvelope(input);
     bridge.validateEnvelope(candidate,{now:Date.parse(candidate.finishedAt),supportedPatch:input.scope.patch});
   } catch(error) {
-    if(error.code!=='WINDOW_COVERAGE_INSUFFICIENT') throw error;
+    if(!['WINDOW_COVERAGE_INSUFFICIENT','BUNDLE_UNAVAILABLE_HOLDERS'].includes(error.code)) throw error;
     candidate=null;
   }
   const summary=describe(capture,cycle,!!candidate);

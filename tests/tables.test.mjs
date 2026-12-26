@@ -100,3 +100,13 @@ test('image keys use exact displayed filenames, never a broad champion-name matc
   assert.equal(sourceImageId('https://cdn.metatft.com/file/metatft/champions/DA_Rakan19.png?size=32'), 'da_rakan19');
   assert.throws(() => sourceImageId('data:image/svg+xml,placeholder'), {code: 'TABLE_IMAGE_UNREVIEWED'});
 });
+
+test('only reviewed low-volume specials may record a persistent placeholder rather than guessed holders',()=>{
+  const row={primary:{...icon('da_zekesherald'),classes:'TableItemImg'},tier:'C',avg:'4.53',win:'13.3%',
+    games:'30',pick:'0.0%',links:[],holderPlaceholder:true};
+  const parsed=parseStatRow(row,'items',dictionary,7580488).row;
+  assert.deepEqual(parsed.holders,[]);assert.equal(parsed.holderStatus,'not-rendered');
+  assert.throws(()=>parseStatRow({...row,holderPlaceholder:false},'items',dictionary,7580488),{code:'TABLE_ROW_INCOMPLETE'});
+  assert.throws(()=>parseStatRow({...row,primary:{...icon('DA_AdaptiveHelm'),classes:'TableItemImg'}},'items',dictionary,7580488),
+    {code:'TABLE_ROW_INCOMPLETE'});
+});

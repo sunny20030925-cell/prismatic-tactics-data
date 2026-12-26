@@ -64,6 +64,13 @@ function checkedEnvelope({sources, counts, evidence, scope, startedAt, finishedA
       ensure(Number.isSafeInteger(counts[kind]) && counts[kind] > 0 && actual === counts[kind], 'BUNDLE_COUNT_MISMATCH', 'Independent row count differs: ' + kind);
     }
   }
+  for (const row of sources.items.rows) {
+    if (row.holderStatus || (Array.isArray(row.holders) && !row.holders.length)) {
+      ensure(archive && row.holderStatus==='not-rendered' && row.kind==='special' && row.pickRate===0 &&
+        ['da_zekesherald','da_chaliceofpower','da_randuinsomen'].includes(row.id) && row.holders?.length===0,
+        'BUNDLE_UNAVAILABLE_HOLDERS','Missing holder recommendations are archive-only.');
+    }
+  }
   const populations=['comps','units','items'].map(kind=>sources[kind].compsAnalyzed);
   ensure(relatedRankedPopulation(Math.min(...populations),Math.max(...populations)),
     'BUNDLE_POPULATION_MISMATCH','The three ranked pages show incompatible sample denominators for this capture.');
