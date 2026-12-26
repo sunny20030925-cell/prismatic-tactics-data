@@ -12,7 +12,7 @@ async function optional(file) {
   catch (error) { if(error.code !== 'ENOENT') throw error; return null; }
 }
 
-function describe(archive, cycle, eligible) {
+export function describe(archive, cycle, eligible) {
   const {sources, evidence, independentCounts:counts}=archive;
   const proof=evidence.finishCoverage;
   const kinds=['comps','units','items'];

@@ -3,11 +3,13 @@
   "queue": "Ranked",
   "rank": "Emerald+",
   "timezone": "Asia/Taipei",
-  "coveragePolicy": "Archive complete same-patch observations every three days. Only an independently verified whole-patch snapshot is eligible for Site validation. Never sum rolling windows.",
+  "coveragePolicy": "Independently verified same-patch Last 7 Days by checked rank set, replaced without addition. Whole-patch evidence stays separate.",
   "patchSource": "https://api-hc.metatft.com/tft-stat-api/patch",
   "visibleWindowReview": "Use one common enabled date option from the three rendered menus. Record actual labels and capture timestamps.",
   "collectorLocalTime": "12:30",
   "siteIngestLocalTime": "13:34",
   "anchorDate": "2026-12-14",
-  "intervalDays": 3
+  "intervalDays": 3,
+  "extraCollectionDate": "2026-12-27",
+  "ranksStartDate": "2026-12-29"
 }

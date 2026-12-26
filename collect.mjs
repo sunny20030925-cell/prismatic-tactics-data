@@ -1,3 +1,5 @@
+import {members} from './ranks.mjs';
+import {persistRank} from './rank-save.mjs';
 import {chromium} from 'playwright';
 import {readFile} from 'node:fs/promises';
 import {collectComps} from './comps.mjs';
@@ -10,7 +12,9 @@ import {fetchPatchEvidence, assertSamePatchEvidence, sharedWindow} from './cover
 const scope = JSON.parse(await readFile(new URL('./scope.json', import.meta.url), 'utf8'));
 const requirements = JSON.parse(await readFile(new URL('./requirements.json', import.meta.url), 'utf8'));
 scope.retrievedDate = new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Taipei'}).format(new Date());
-if (scope.queue !== 'Ranked' || scope.rank !== 'Emerald+' || scope.timezone !== 'Asia/Taipei') throw Error('Unexpected reviewed scope');
+const requested=process.env.TFT_RANK;
+if(requested){scope.rank=requested; scope.rankMembers=members(requested);}
+if (scope.queue !== 'Ranked' || scope.timezone !== 'Asia/Taipei') throw Error('Unexpected reviewed scope');
 for (const kind of ['comps', 'paths', 'units', 'items', 'augments']) {
   if (requirements[kind]?.supported_patch !== scope.patch) throw Error('The reviewed identity dictionary does not support the requested patch: ' + kind);
 }
@@ -44,11 +48,14 @@ try {
     menus[kind]=await readDateMenu(page,scope);
   }
   console.log(JSON.stringify({patch:scope.patch,startedAt:scope.patchEvidence.startedAt,priorStart,visibleDateOptions:menus}));
-  scope.window=sharedWindow(menus);
+  scope.window=requested?'Last 7 Days':sharedWindow(menus);
+  if(!Object.values(menus).every(opts=>opts.includes(scope.window)))throw Error('No common requested window');
+  evidence.ranks={};
   evidence.dateSelection={menus,priorStart,selected:scope.window};
   async function open(kind) {
     if(kind!=='comps')await navigate(kind);
     if(kind!=='augments')evidence.coverage[kind]=await selectScope(page,scope,{compPopulation:true,expectedPopulation:evidence.comps?.header?.denominator??null});
+    if(kind!=='augments')evidence.ranks[kind]={caption:scope.rankLabel,checked:scope.checkedMembers};
   }
   await open('comps');
   const comps = await collectComps(page, {...scope, pathDictionary:requirements.paths.dictionary});
@@ -70,4 +77,4 @@ try {
 } finally {
   await browser.close();
 }
-console.log(JSON.stringify(await persistCycle(input)));
+console.log(JSON.stringify(requested?await persistRank(input,process.env.TFT_BATCH):await persistCycle(input)));

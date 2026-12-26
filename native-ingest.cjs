@@ -124,6 +124,27 @@ function validateTimes(envelope, current) {
   return {start, finish, now, today};
 }
 
+const rankedTiers=['Iron','Bronze','Silver','Gold','Platinum','Emerald','Diamond','Master','Grandmaster','Challenger'];
+function rankDetails(rank){
+  ensure([...rankedTiers,'All Ranks','Emerald+'].includes(rank),'COLLECTOR_WRONG_SCOPE','Unsupported rank');
+  return {key:rank==='All Ranks'?'all':rank==='Emerald+'?'emerald-plus':rank.toLowerCase(),
+    members:rank==='All Ranks'?rankedTiers:rank==='Emerald+'?rankedTiers.slice(5):[rank]};
+}
+function checkedRolling(envelope,rank) {
+  const members=rankDetails(rank).members;
+  ensure(envelope.scope.window==='Last 7 Days'&&same(envelope.scope.rankMembers,members)&&envelope.scope.rank===rank,
+    'COLLECTOR_WRONG_SCOPE','Exact seven-day rank selection required.');
+  for(const kind of ['comps','units','items']){
+    const observed=envelope.evidence.ranks?.[kind],filters=envelope.evidence[kind]?.header?.filters;
+    ensure(observed?.caption&&Array.isArray(observed.checked)&&same([...observed.checked].sort(),[...members].sort())&&
+      Array.isArray(filters)&&filters.length===4&&same(filters.slice(0,3),['Ranked',envelope.patch,envelope.scope.window])&&
+      filters[3].replace(/\s/g,'')===observed.caption.replace(/\s/g,'')&&
+      envelope.evidence.dateSelection?.menus?.[kind]?.filter(v=>v===envelope.scope.window).length===1,
+      'COLLECTOR_WRONG_SCOPE','Unverified rank menu '+kind);
+  }
+  for(const kind of ['comps','paths','units','items'])ensure(same(envelope.sources[kind].rankMembers,members),'COLLECTOR_WRONG_SCOPE','Wrong raw rank members');
+  ensure(envelope.sources.items.rows.every(i=>!i.holderStatus&&Array.isArray(i.holders)&&i.holders.length>0),'COLLECTOR_MISSING_HOLDERS','Incomplete holder list');
+}
 function verifyCoverage(envelope, times) {
   const evidence = envelope.evidence, patch = envelope.patch, window = envelope.scope.window;
   ensure(object(evidence) && object(evidence.patchAtStart) && object(evidence.patchAtFinish) && object(evidence.finishCoverage),
@@ -148,7 +169,11 @@ function verifyCoverage(envelope, times) {
     ensure(match && Number.isSafeInteger(days) && days <= 366, 'COLLECTOR_WINDOW_INVALID', 'Unreviewed source window.');
     const rolling = times.finish - days * DAY, calendar = times.finish - (days - 1) * DAY;
     const lower = Math.max(rolling, calendar), patchStart = instant(after.startedAt);
-    ensure(patchStart >= lower, 'COLLECTOR_COVERAGE_INSUFFICIENT', 'The actual window does not cover the entire exact small patch.');
+    if(envelope.publicationMode==='rolling-seven-day'){
+      const prior=evidence.dateSelection.priorStart;
+      ensure(days===7&&envelope.fullPatchEligible===(patchStart>=lower&&(!prior||instant(prior)>=lower)),
+        'COLLECTOR_COVERAGE_INVALID','Whole patch flag differs from window evidence');
+    }else ensure(patchStart >= lower, 'COLLECTOR_COVERAGE_INSUFFICIENT', 'The actual window does not cover the entire exact small patch.');
     Object.assign(expected, {method: 'exact-patch-start-with-conservative-day-bound', days,
       rollingLowerBound: new Date(rolling).toISOString(), latestCalendarLowerBound: new Date(calendar).toISOString(),
       conservativeLowerBound: new Date(lower).toISOString(), marginMs: patchStart - lower});
@@ -170,7 +195,7 @@ function verifyCensus(envelope, times) {
   'COLLECTOR_CENSUS_INVALID', 'Independent rendered row-ID census and expanded-detail cross-check are required.');
   const filters = evidence.header.filters;
   ensure(Array.isArray(filters) && filters.length === 4 && [envelope.scope.queue, envelope.patch, envelope.scope.window].every(value => filters.includes(value))
-    && filters.some(value => typeof value === 'string' && value.replace(/\s/g, '') === 'Emerald+'),
+    && filters.some(value => typeof value === 'string' && value.replace(/\s/g, '') === (envelope.evidence.ranks?.comps?.caption||'Emerald+').replace(/\s/g,'')),
   'COLLECTOR_WRONG_SCOPE', 'Visible comp filters differ from the captured scope.');
   let previous = times.start;
   for (const census of [evidence.censusAtStart, evidence.censusAtFinish]) {
@@ -220,7 +245,7 @@ function validateEnvelope(envelope, options = {}) {
     && envelope.publicationStatus === 'collected-awaiting-site-cross-validation', 'COLLECTOR_SCHEMA_INVALID', 'Unreviewed capture schema or publication status.');
   const times = validateTimes(envelope, options.now === undefined ? Date.now() : options.now);
   ensure(typeof options.supportedPatch === 'string' && /^19\.\d+[a-z]?$/.test(options.supportedPatch) && envelope.patch === options.supportedPatch
-    && object(envelope.scope) && envelope.scope.queue === 'Ranked' && envelope.scope.rank === 'Emerald+' && typeof envelope.scope.window === 'string',
+    && object(envelope.scope) && envelope.scope.queue === 'Ranked' && envelope.scope.rank === (options.rank||'Emerald+') && typeof envelope.scope.window === 'string',
   'COLLECTOR_WRONG_SCOPE', 'Capture must match the Site’s reviewed patch, queue, and rank.');
   ensure(object(envelope.sources) && Object.keys(envelope.sources).length === KINDS.length && KINDS.every(kind => object(envelope.sources[kind]))
     && object(envelope.independentCounts) && Object.keys(envelope.independentCounts).length === COUNT_KINDS.length,
@@ -229,6 +254,8 @@ function validateEnvelope(envelope, options = {}) {
   ensure(byteLength(sourceText) <= MAX_BYTES && byteLength(JSON.stringify(envelope)) <= MAX_BYTES, 'COLLECTOR_TOO_LARGE', 'Capture exceeds 2 MiB.');
   ensure(typeof envelope.sha256 === 'string' && /^[a-f0-9]{64}$/.test(envelope.sha256), 'COLLECTOR_HASH_INVALID', 'Missing capture SHA-256.');
   ensure(sha256(sourceText) === envelope.sha256, 'COLLECTOR_HASH_MISMATCH', 'Capture SHA-256 differs from its exact original sources.');
+  if(envelope.publicationMode==='rolling-seven-day')checkedRolling(envelope,options.rank||'Emerald+');
+  else ensure(envelope.publicationMode===undefined&&envelope.scope.rank==='Emerald+','COLLECTOR_WRONG_SCOPE','Unknown mode');
   verifyCoverage(envelope, times);
   for (const kind of KINDS) {
     const raw = envelope.sources[kind], evidence = envelope.evidence[kind];
@@ -386,7 +413,10 @@ function assertReadback(status, finished, expected, envelope, checked, invocatio
  * `now`, if supplied for testing, is a function returning an ISO instant, Date,
  * or millisecond number. `onProgress` receives summaries, never capture bodies.
  */
-async function runNativeIngest({tools, onProgress, now} = {}) {
+async function runNativeIngest({tools, onProgress, now, rank='Emerald+'} = {}) {
+  const {key,members}=rankDetails(rank);
+  const path=rank==='Emerald+'?CAPTURE_PATH:'data/ranks/'+key+'/current.json';
+  const rankArgs=rank==='Emerald+'?{}:{rank};
   ensure(tools && Object.values(TOOL_NAMES).every(name => typeof tools[name] === 'function'), 'NATIVE_TOOLS_MISSING', 'Required authorized GitHub and Site native tools are unavailable.');
   ensure(now === undefined || typeof now === 'function', 'NATIVE_CLOCK_INVALID', 'now must be a clock function.');
   ensure(onProgress === undefined || typeof onProgress === 'function', 'NATIVE_PROGRESS_INVALID', 'onProgress must be a function.');
@@ -406,7 +436,7 @@ async function runNativeIngest({tools, onProgress, now} = {}) {
       && repository.owner && repository.owner.login === OWNER && repository.name === 'prismatic-tactics-data' && repository.default_branch === REF,
     'NATIVE_REPOSITORY_NOT_PUBLIC', 'Only the fixed public owner/repository and main branch are accepted.');
     phase = 'capture';
-    const file = await call('capture', {repository_full_name: REPOSITORY, path: CAPTURE_PATH, ref: REF, encoding: 'utf-8'});
+    const file = await call('capture', {repository_full_name: REPOSITORY, path, ref: REF, encoding: 'utf-8'});
     const fetchedAt = new Date(clock()).toISOString();
     ensure(typeof file.content === 'string' && file.encoding === 'utf-8' && !file.git_lfs_pointer && !file.truncated
       && typeof file.sha === 'string' && /^[a-f0-9]{40}$/.test(file.sha), 'NATIVE_CAPTURE_INVALID', 'A complete UTF-8 JSON file and its actual GitHub blob SHA are required.');
@@ -414,20 +444,20 @@ async function runNativeIngest({tools, onProgress, now} = {}) {
     let envelope;
     try { envelope = JSON.parse(file.content); } catch { ensure(false, 'COLLECTOR_JSON_INVALID', 'GitHub capture is not complete JSON.'); }
     phase = 'requirements';
-    const requirements = await call('requirements', {});
+    const requirements = await call('requirements', rankArgs);
     ensure(typeof requirements.release_gate === 'string' && requirements.release_gate.includes('finalize_refresh'),
       'NATIVE_GATE_MISSING', 'Site does not advertise the required release gate.');
     ensure(requirements.source_mode === undefined || requirements.source_mode === 'connected-cloud-browser',
       'NATIVE_SOURCE_MODE_CONFLICT', 'This single-read native bridge needs the owner-provided capture mode; it cannot restamp a fetch made before an automatic-mode run.');
-    const checked = validateEnvelope(envelope, {now: clock(), supportedPatch: requirements.supported_patch});
+    const checked = validateEnvelope(envelope, {now: clock(), supportedPatch: requirements.supported_patch, rank});
     ensure(requirements.capture_date === envelope.capturedDate && requirements.timezone === 'Asia/Taipei'
-      && requirements.queue === 'Ranked' && requirements.rank === 'Emerald+' && instant(envelope.finishedAt) <= instant(fetchedAt),
+      && requirements.queue === 'Ranked' && requirements.rank === rank && (envelope.publicationMode!=='rolling-seven-day'||same(requirements.rank_members,members)) && instant(envelope.finishedAt) <= instant(fetchedAt),
     'COLLECTOR_WRONG_SCOPE', 'Site requirements or the actual fetch timestamp differ from this capture.');
     captureHash = checked.sha256;
     const requestId = 'native_' + envelope.capturedDate.replace(/-/g, '') + '_' + captureHash;
-    const expectedRunId = 'r_' + sha256(requestId).slice(0, 40), expected = expectedSources(envelope);
+    const expectedRunId = 'r_' + sha256(rank==='Emerald+'?requestId:key+'|'+requestId).slice(0, 40), expected = expectedSources(envelope);
     const metadata = clone(envelope); delete metadata.sources;
-    const collectorEvidence = {...metadata, url: CAPTURE_URL, currentBlobSHA: file.sha, fetchedAt,
+    const collectorEvidence = {...metadata, url: CAPTURE_URL.replace(CAPTURE_PATH,path), currentBlobSHA: file.sha, fetchedAt,
       collectorStartedAt: envelope.startedAt, collectorFinishedAt: envelope.finishedAt};
     const prepared = {};
     for (const kind of KINDS) {
@@ -439,7 +469,7 @@ async function runNativeIngest({tools, onProgress, now} = {}) {
     await progress({phase: 'verified', sha256: captureHash, currentBlobSHA: file.sha, capturedDate: checked.capturedDate, counts: checked.counts});
     validateTimes(envelope, clock());
     phase = 'start';
-    let run = await call('start', {request_id: requestId});
+    let run = await call('start', {request_id: requestId,...rankArgs});
     runId = expectedRunId;
     assertRun(run, runId, expected, []);
     ensure(run.source_mode === undefined || run.source_mode === 'connected-cloud-browser',
@@ -481,7 +511,7 @@ async function runNativeIngest({tools, onProgress, now} = {}) {
       } while (run.status === 'testing' || run.status === 'rebuilding');
     }
     phase = 'readback';
-    const status = await call('status', {run_id: runId});
+    const status = await call('status', {run_id: runId,...rankArgs});
     assertReadback(status, run, expected, envelope, checked, invocationStarted, already, clock());
     const result = {status: already ? 'already_current' : run.status, result: run.status, new_capture: !already,
       run_id: runId, snapshot_id: run.snapshot_id, request_id: requestId, sha256: captureHash,

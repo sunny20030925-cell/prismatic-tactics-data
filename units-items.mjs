@@ -1,3 +1,4 @@
+import {sameMembers} from './ranks.mjs';
 /**
  * Capture the public unit/item tables, including their lazy-loaded rows.
  * Selectors and column labels were read from the rendered tables on 2026-12-15.
@@ -100,7 +101,7 @@ export function parseStatRow(observed, kind, dictionary, denominator) {
 
 export function validateHeader(header, kind, scope) {
   ensure(JSON.stringify(header.columns.map(clean)) === JSON.stringify(HEADERS[kind]), 'TABLE_STRUCTURE_CHANGED', kind + ' columns no longer match the observed table.');
-  const expected = [scope.queue, scope.patch, scope.window, scope.rank].map(v => clean(v).replace(/\s/g, ''));
+  const expected = [scope.queue, scope.patch, scope.window, scope.rankLabel||scope.rank].map(v => clean(v).replace(/\s/g, ''));
   ensure(JSON.stringify(header.filters.map(v => clean(v).replace(/\s/g, ''))) === JSON.stringify(expected), 'TABLE_SCOPE_CHANGED', kind + ' page does not have the exact requested filters.');
   ensure(Number.isSafeInteger(header.denominator) && header.denominator > 0, 'TABLE_DENOMINATOR_MISSING', kind + ' has no displayed sample denominator.');
   ensure(Number.isSafeInteger(header.count) && header.count > 0 && header.count <= 5000, 'TABLE_COUNT_MISSING', kind + ' has no usable independent DOM row count.');
@@ -192,7 +193,7 @@ async function collectStats(page, scope, kind) {
   const source = 'https://www.metatft.com/' + kind;
   const url = new URL(page.url());
   ensure(url.origin + url.pathname === source, 'TABLE_WRONG_PAGE', 'The caller must open ' + source + '.');
-  ensure(scope.queue === 'Ranked' && scope.rank === 'Emerald+' && scope.timezone === TIMEZONE, 'TABLE_WRONG_SCOPE', 'Expected Ranked / Emerald+ / Asia/Taipei scope.');
+  ensure(scope.queue === 'Ranked' && (scope.rankMembers?sameMembers(scope.rank,scope.rankMembers):scope.rank === 'Emerald+') && scope.timezone === TIMEZONE, 'TABLE_WRONG_SCOPE', 'Expected a reviewed Ranked / Asia/Taipei scope.');
   const started = new Date();
   ensure(scope.retrievedDate === taipeiDate(started), 'TABLE_STALE_DATE', 'The capture date must be the actual Taipei date.');
   await page.locator('table tbody tr').first().waitFor({state: 'visible'});
@@ -248,7 +249,7 @@ async function collectStats(page, scope, kind) {
   const ended = new Date();
   ensure(taipeiDate(ended) === scope.retrievedDate, 'TABLE_CAPTURE_CROSSED_DATE', 'Capture crossed Taipei midnight; discard the partial capture.');
   const raw = {source, retrievedDate: scope.retrievedDate, timezone: TIMEZONE, patch: scope.patch,
-    queue: scope.queue, rank: scope.rank, window: scope.window, capturedAt: taipeiTimestamp(ended),
+    queue: scope.queue, rank: scope.rank, rankMembers:scope.rankMembers, window: scope.window, capturedAt: taipeiTimestamp(ended),
     compsAnalyzed: header.denominator,
     method: 'Rendered public table DOM; viewport-by-viewport capture of all independently counted rows; exact reviewed identifier mapping; decorative ItemFrameOverlay images excluded.',
     rows: ordered.map(r => r.row)};

@@ -522,3 +522,51 @@ test('a missing holder list disqualifies even a whole patch from promotion',()=>
   assert.equal(candidate,null);assert.deepEqual(record.summary.unavailableItemHolders,['da_zekesherald']);
   assert.equal(record.summary.fullPatchEligible,false);
 });
+
+import {prepareRank,archivePath} from '../rank-save.mjs';
+import {plan} from '../rank-plan.mjs';
+import {members,targets,rankFile} from '../ranks.mjs';
+function rankedInput(rank){
+  const input=sampleCycle(),rankMembers=members(rank);
+  Object.assign(input.scope,{rank,rankMembers});
+  input.evidence.ranks={};
+  for(const key of ['comps','paths','units','items']){
+    Object.assign(input.sources[key],{rank,rankMembers});
+    if(key==='paths')continue;
+    input.evidence[key].header.filters=['Ranked',input.patch,input.scope.window,rank];
+    input.evidence.ranks[key]={caption:rank,checked:[...rankMembers]};
+  }
+  return input;
+}
+test('rolling snapshots are verified per rank and never passed off as a full patch',()=>{
+  assert.equal(new Set(targets.map(rankFile)).size,12);
+  for(const rank of targets){
+    const {record,candidate}=prepareRank(rankedInput(rank),'extra-2026-12-15');
+    assert.equal(candidate.scope.rank,rank);assert.equal(candidate.fullPatchEligible,false);
+    assert.equal(record.capture.publicationStatus,'archive-only');assert(candidate.evidence.finishCoverage.marginMs<0);
+    assert.throws(()=>validateEnvelope(candidate,{now:NOW,supportedPatch:'19.1c',rank:rank==='Gold'?'Iron':'Gold'}));
+    candidate.fullPatchEligible=true;
+    assert.throws(()=>validateEnvelope(candidate,{now:NOW,supportedPatch:'19.1c',rank}));
+  }
+});
+test('a group must be read directly with all and only the checked members',()=>{
+  const input=rankedInput('All Ranks');
+  input.evidence.ranks.units.checked[0]='Unknown';
+  assert.throws(()=>prepareRank(input,'extra-2026-12-15'));
+  const next=rankedInput('Gold');next.sources.paths.rankMembers=['Diamond'];
+  assert.throws(()=>prepareRank(next,'extra-2026-12-15'));
+  const gap=rankedInput('Gold');Object.assign(gap.sources.items.rows[0],{id:'da_zekesherald',kind:'special',pickRate:0,games:1,holders:[],holderStatus:'not-rendered'});
+  assert.equal(prepareRank(gap,'extra-2026-12-15').candidate,null);
+});
+test('one-off rank batch neither moves the regular date nor overwrites a completed rank',()=>{
+  const s={...sampleCycle().scope,anchorDate:'2026-12-14',extraCollectionDate:'2026-12-27',ranksStartDate:'2026-12-29'};
+  const saved=new Set(),check=(iso,event='schedule')=>plan(s,new Date(iso+'+08:00'),event,x=>saved.has(x));
+  const extra=check('2026-12-27T06:30','push');
+  assert.equal(extra.batch,'extra-2026-12-27');assert.equal(extra.ranks.length,12);
+  saved.add('data/'+archivePath(s,extra.batch,'Gold'));
+  assert(!check('2026-12-27T06:31','push').ranks.includes('Gold'));
+  assert.equal(check('2026-12-28T12:30').ranks.length,0);
+  assert.equal(check('2026-12-29T12:30').batch,'2026-12-29');
+  assert.equal(check('2026-12-29T12:30').ranks.length,12);
+  assert.equal(check('2027-01-01T12:30').batch,'2027-01-01');
+});

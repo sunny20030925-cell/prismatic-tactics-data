@@ -1,3 +1,4 @@
+import {sameMembers} from './ranks.mjs';
 import {createHash} from 'node:crypto';
 import {mkdir, writeFile, rename} from 'node:fs/promises';
 import {dirname} from 'node:path';
@@ -20,7 +21,7 @@ function checkedEnvelope({sources, counts, evidence, scope, startedAt, finishedA
   ensure(Number.isFinite(start) && Number.isFinite(finish) && finish >= start, 'BUNDLE_TIME_INVALID', 'Missing or reversed actual run timestamps.');
   const date = dateInTaipei(start);
   ensure(date === dateInTaipei(finish) && date === scope.retrievedDate, 'BUNDLE_CROSSED_DATE', 'Capture crossed the Taipei date boundary.');
-  ensure(scope.queue === 'Ranked' && scope.rank === 'Emerald+' && scope.timezone === TAIPEI, 'BUNDLE_SCOPE_INVALID', 'Unexpected reviewed scope.');
+  ensure(scope.queue === 'Ranked' && (scope.rankMembers?sameMembers(scope.rank,scope.rankMembers):scope.rank === 'Emerald+') && scope.timezone === TAIPEI, 'BUNDLE_SCOPE_INVALID', 'Unexpected reviewed scope.');
   ensure(evidence?.patchAtStart && evidence?.patchAtFinish, 'BUNDLE_PATCH_EVIDENCE_MISSING', 'This run must read the exact current patch at its start and finish.');
   assertSamePatchEvidence(evidence.patchAtStart, evidence.patchAtFinish);
   for (const patch of [evidence.patchAtStart, evidence.patchAtFinish]) {
@@ -33,7 +34,7 @@ function checkedEnvelope({sources, counts, evidence, scope, startedAt, finishedA
   if(archive) ensure(evidence.dateSelection?.menus,'BUNDLE_EVIDENCE_MISSING','Archive needs the rendered menus.');
   if(evidence.dateSelection){
     const {menus,priorStart,selected}=evidence.dateSelection;
-    const choice=archive ? sharedWindow(menus) : chooseSharedWindow({...scope,patchEvidence:evidence.patchAtFinish},menus,new Date(finish),priorStart);
+    const choice=archive ? (scope.rankMembers && ['comps','units','items'].every(k=>menus[k]?.filter(v=>v==='Last 7 Days').length===1)?'Last 7 Days':sharedWindow(menus)) : chooseSharedWindow({...scope,patchEvidence:evidence.patchAtFinish},menus,new Date(finish),priorStart);
     ensure(selected===scope.window && choice===scope.window,
       'BUNDLE_MIXED_FILTERS','Final date evidence differs from the actual selected window.');
   }
@@ -51,6 +52,12 @@ function checkedEnvelope({sources, counts, evidence, scope, startedAt, finishedA
     } else {
       ensure(raw.queue === scope.queue && raw.rank === scope.rank && raw.window === scope.window && raw.timezone === TAIPEI,
         'BUNDLE_MIXED_FILTERS', 'Mixed queue, rank, window or timezone: ' + kind);
+      if(scope.rankMembers){
+        const table=kind==='paths'?'comps':kind;
+        const observed=evidence.ranks?.[table];
+        ensure(sameMembers(scope.rank,observed?.checked)&&observed.caption&&evidence[table].header.filters[3].replace(/\s/g,'')===observed.caption.replace(/\s/g,'')&&
+          JSON.stringify(raw.rankMembers)===JSON.stringify(scope.rankMembers),'BUNDLE_MIXED_FILTERS','Checked rank members mismatch on '+kind);
+      }
       check(scope, raw.window, {patchEvidence:evidence.patchAtFinish, at:new Date(finish)});
       if (kind !== 'paths') {
         const captured = Date.parse(raw.capturedAt);
@@ -80,7 +87,7 @@ function checkedEnvelope({sources, counts, evidence, scope, startedAt, finishedA
   ensure(evidence && ['comps', 'units', 'items', 'augments'].every(kind => evidence[kind]), 'BUNDLE_EVIDENCE_MISSING', 'Missing fresh source evidence.');
   const body = JSON.stringify(sources);
   return {schemaVersion: 1, collectorVersion: 2, capturedDate: date, patch: scope.patch,
-    scope: {queue: scope.queue, rank: scope.rank, window: scope.window},
+    scope: {queue: scope.queue, rank: scope.rank, ...(scope.rankMembers?{rankMembers:scope.rankMembers}:{}), window: scope.window},
     startedAt: new Date(start).toISOString(), finishedAt: new Date(finish).toISOString(),
     sha256: createHash('sha256').update(body).digest('hex'), independentCounts: {...counts}, sources, evidence:{...evidence,finishCoverage},
     publicationStatus: archive ? 'archive-only' : 'collected-awaiting-site-cross-validation',

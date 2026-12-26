@@ -1,0 +1,55 @@
+import {mkdir,writeFile,readFile,rename} from 'node:fs/promises';
+import {dirname} from 'node:path';
+import {buildArchiveEnvelope} from './bundle.mjs';
+import {describe,latestFull} from './archive.mjs';
+import bridge from './native-ingest.cjs';
+import {rankFile,rankKey} from './ranks.mjs';
+import {cycleAt} from './cadence.mjs';
+import {digest} from './daily.mjs';
+
+export function archivePath(scope,batch,rank) {
+  if(!/^19\.\d+[a-z]?$/.test(scope.patch)||!/^(\d{4}-\d\d-\d\d|extra-\d{4}-\d\d-\d\d)$/.test(batch))throw Error('Unexpected batch');
+  if(rank==='Emerald+'&&!batch.startsWith('extra-'))return 'archive/'+scope.patch+'/'+batch+'.json';
+  return 'archive/'+scope.patch+'/ranks/'+batch+'/'+rankKey(rank)+'.json';
+}
+export function prepareRank(input,batch){
+  const capture=buildArchiveEnvelope(input);
+  const {scope}=input,rank=scope.rank,period=cycleAt(scope,capture.startedAt);
+  const extra=batch==='extra-'+capture.capturedDate;
+  if(!extra&&batch!==period.date)throw Error('Stale batch');
+  const cycle={...period,path:archivePath(scope,batch,rank)};
+  const proof=capture.evidence.finishCoverage;
+  if(proof.window!=='Last 7 Days'||!scope.rankMembers)throw Error('Rank snapshots require the exact ranked seven day window');
+  const prior=capture.evidence.dateSelection.priorStart;
+  const full=proof.marginMs>=0&&(!prior||Date.parse(prior)>=Date.parse(proof.conservativeLowerBound));
+  const summary={...describe(capture,cycle,full),rank,batch,extra};
+  let candidate=null;
+  if(!summary.unavailableItemHolders.length){
+    candidate={...capture,publicationStatus:'collected-awaiting-site-cross-validation',publicationMode:'rolling-seven-day',fullPatchEligible:full};
+    bridge.validateEnvelope(candidate,{now:Date.parse(candidate.finishedAt),supportedPatch:scope.patch,rank});
+  }
+  return {record:{archiveVersion:1,summary,capture},candidate};
+}
+async function read(file){try{return JSON.parse(await readFile(file,'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e}}
+async function write(file,value,replace=false){
+  await mkdir(dirname(file),{recursive:true});
+  if(!replace)await writeFile(file,JSON.stringify(value),{flag:'wx'});
+  else{
+    await writeFile(file+'.tmp',JSON.stringify(value));
+    await rename(file+'.tmp',file);
+  }
+  if(digest(await read(file))!==digest(value))throw Error('Rank file readback mismatch');
+}
+export async function persistRank(input,batch){
+  const {record,candidate}=prepareRank(input,batch);
+  const archive='data/'+record.summary.cycle.path;
+  const current=rankFile(input.scope.rank);
+  if(!await read(archive))await write(archive,record);
+  const saved=await read(archive);
+  if(saved.capture.sha256!==digest(saved.capture.sources)||saved.capture.scope.rank!==input.scope.rank)throw Error('Archive mismatch');
+  const previous=await read(current);
+  if(previous&&previous.scope.rank!==input.scope.rank)throw Error('Prior rank mismatch');
+  const promote=candidate&&latestFull(previous,candidate)===candidate;
+  if(promote)await write(current,candidate,true);
+  return {archive,summary:record.summary,candidate:promote?current:null};
+}

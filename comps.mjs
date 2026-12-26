@@ -280,7 +280,7 @@ export async function collectComps(page, scope) {
   const header = {denominator:initialHeader.denominator,filters:initialHeader.filters,
     independentCount:censusAtStart.independentCount,countMethod:censusAtStart.countMethod};
   for (const value of ['Ranked',scope.patch,scope.window]) if(!header.filters.includes(value)) throw Error('Unexpected comps scope: '+value);
-  if(!header.filters.some(x=>x.replace(/\s/g,'')==='Emerald+')) throw Error('Unexpected rank scope');
+  if(!header.filters.some(x=>x.replace(/\s/g,'')===(scope.rankLabel||scope.rank).replace(/\s/g,''))) throw Error('Unexpected rank scope');
   const ids = censusAtStart.sourceIds;
   const rows=[],paths=[];
   for(const id of ids){
@@ -337,7 +337,7 @@ export async function collectComps(page, scope) {
   if(header.denominator!==end.denominator||JSON.stringify(header.filters)!==JSON.stringify(end.filters)) throw Error('Source changed during comp capture; retain previous complete capture');
   if(end.expandedCount!==header.independentCount) throw Error('The visible expanded-card count does not match every independently censused source ID');
   const capturedAt=new Date(Date.now()+28800000).toISOString().replace('Z','+08:00');
-  const common={source,retrievedDate:capturedAt.slice(0,10),timezone:'Asia/Taipei',patch:scope.patch,queue:'Ranked',rank:'Emerald+',window:scope.window,
+  const common={source,retrievedDate:capturedAt.slice(0,10),timezone:'Asia/Taipei',patch:scope.patch,queue:'Ranked',rank:scope.rank,rankMembers:scope.rankMembers,window:scope.window,
     method:'Playwright rendered public DOM; independent row-ID census before and after capture; every source ID expanded.',notes:'Roster count comes from a separate fully scrolled DOM ID census, not a source-reported total. The expanded-card UI count is a final cross-check. The same source IDs and page denominator must remain unchanged. No unobserved late boards added.'};
   return {observed_count:header.independentCount,
     comps:{...common,capturedAt,compsAnalyzed:header.denominator,columns:['id','title','tier','tags','traits','units','avgPlacement','playersPerLobby','winRate','top4Rate'],rows},

@@ -1,3 +1,4 @@
+import {members,sameMembers} from './ranks.mjs';
 import {assertCurrentPatch,measureWindow,reviewedWindow} from './coverage.mjs';
 
 async function dateRows(menu) {
@@ -71,13 +72,13 @@ export function narrowerCompPopulation(before, after) {
 // and its sample count stayed visible for several seconds after Apply.
 const readCompCount=page=>page.evaluate(()=>document.body.innerText.match(/Comps Analyzed:\s*([\d,]+)/)?.[1]??null);
 
-async function waitForCompPopulation(read,{before=null,expectedPopulation=null,now=Date.now,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}) {
+async function waitForCompPopulation(read,{before=null,differentFrom=null,expectedPopulation=null,now=Date.now,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}) {
   const deadline=now()+30_000;
   let last=null,since=now();
   do {
     const current=visibleCompCount(await read());
     if(current!==last){last=current;since=now();}
-    if(current!==null && (before===null||narrowerCompPopulation(before,current)) &&
+    if(current!==null && current!==differentFrom && (before===null||narrowerCompPopulation(before,current)) &&
       (expectedPopulation===null||relatedRankedPopulation(expectedPopulation,current)) && now()-since>=2000) return current;
     await pause(200);
   }while(now()<deadline);
@@ -92,11 +93,23 @@ export function relatedRankedPopulation(a,b) {
   return a!==null && b!==null && Math.max(a,b)/Math.min(a,b)<=1.05;
 }
 
-export async function applyEmerald(menu,page) {
-  const desired=new Set(['Emerald','Diamond','Master','Grandmaster','Challenger']);
-  const actual=await menu.getByRole('menuitem').evaluateAll(rows=>rows.filter(r=>r.querySelector('input[type="checkbox"]')).map(r=>({label:r.querySelector('.FilterCheckboxText')?.textContent.trim(),checked:r.querySelector('input').checked})));
-  if(![...desired].every(name=>actual.some(r=>r.label===name)))throw Error('Missing rank filters');
-  for(const row of actual){if(row.checked!==desired.has(row.label))await menu.getByRole('menuitem').filter({has:page.locator('.FilterCheckboxText').filter({hasText:new RegExp('^'+row.label+'$')})}).click();}
+const readRanks=menu=>menu.getByRole('menuitem').evaluateAll(rows=>rows.filter(r=>r.querySelector('input[type="checkbox"]')).map(r=>({label:r.querySelector('.FilterCheckboxText')?.textContent.trim(),checked:r.querySelector('input').checked})));
+const selectedRanks=async menu=>(await readRanks(menu)).filter(x=>x.checked).map(x=>x.label);
+export async function applyEmerald(menu,page,rank='Emerald+') {
+  const desired=new Set(members(rank));
+  const actual=await readRanks(menu);
+  if(![...desired].every(name=>actual.some(r=>r.label===name)))throw Error('Missing rank filters '+JSON.stringify(actual));
+  // Check requested ranks before deselecting the old ones. Never pass through
+  // an empty selection, which some controls reset to the default.
+  for(const enabled of [true,false]){
+    for(const row of await readRanks(menu)){
+      if(row.checked===enabled||desired.has(row.label)!==enabled)continue;
+      const chip=menu.getByRole('menuitem').filter({has:page.locator('.FilterCheckboxText').filter({hasText:new RegExp('^'+row.label+'$')})});
+      await chip.click();
+    }
+  }
+  const got=await selectedRanks(menu);
+  if(!sameMembers(rank,got))throw Error('Rank selection mismatch '+JSON.stringify(got));
   const apply=menu.getByRole('menuitem').filter({hasText:/^Apply$/});
   // Activate the visible menu item using its keyboard control. A sticky
   // advertisement can cover its pointer hit area without hiding the menu.
@@ -107,18 +120,34 @@ export async function applyEmerald(menu,page) {
 export async function selectScope(page, scope, {compPopulation=false,expectedPopulation=null}={}) {
   await page.locator('.StatsFilterContainer .FilterElement').first().waitFor({state:'visible'});
   await readReviewedFilters(page,scope);
-  const expected=['Ranked',scope.patch,scope.window,'Emerald+'];
+  const expected=['Ranked',scope.patch,scope.window,scope.rank];
   for(let index=0;index<4;index++) {
     const controls=page.locator('.StatsFilterContainer .FilterElement');
     if(await controls.count()!==4) throw Error('Source filter structure changed');
     const current=(await controls.nth(index).innerText()).replace(/\s+/g,' ').trim();
-    if(current.replace(/\s/g,'')===expected[index].replace(/\s/g,''))continue;
-    const checkPopulation=index===3&&compPopulation&&current.replace(/\s/g,'')==='Platinum+';
+    if(index!==3 && current.replace(/\s/g,'')===expected[index].replace(/\s/g,''))continue;
+    const checkPopulation=index===3&&compPopulation;
     const before=checkPopulation ? await waitForCompPopulation(()=>readCompCount(page)) : null;
     await controls.nth(index).click();
     const menu=page.getByRole('menu');await menu.waitFor({state:'visible'});
     if(index===3){
-      await applyEmerald(menu,page);
+      const selected=await selectedRanks(menu);
+      if(!sameMembers(scope.rank,selected)){
+        await applyEmerald(menu,page,scope.rank);
+        await menu.waitFor({state:'hidden'});
+        if(before)await waitForCompPopulation(()=>readCompCount(page),{differentFrom:before,expectedPopulation});
+        await controls.nth(index).click();
+        await menu.waitFor({state:'visible'});
+      }
+      const checked=await selectedRanks(menu);
+      if(!sameMembers(scope.rank,checked))throw Error('Visible filter readback mismatch '+JSON.stringify(checked));
+      await page.keyboard.press('Escape');
+      await menu.waitFor({state:'hidden'});
+      expected[3]=(await controls.nth(index).innerText()).trim();
+      if(!expected[3])throw Error('Empty rank caption');
+      scope.rankLabel=expected[3];scope.checkedMembers=checked;
+      console.log('Verified visible rank filter',scope.rank,expected[3],checked,await readCompCount(page));
+      continue;
     }else if(index===2){
       const targets=(await dateRows(menu)).filter(item=>item.value===scope.window);
       if(targets.length!==1)throw Error('Exact enabled date filter not available: '+scope.window);
