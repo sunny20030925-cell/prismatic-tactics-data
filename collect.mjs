@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {collectComps} from './comps.mjs';
 import {collectUnits, collectItems} from './units-items.mjs';
 import {collectAugments} from './augments.mjs';
-import {readDateMenu, selectScope} from './filters.mjs';
+import {readDateMenu, selectScope, readPageSample} from './filters.mjs';
 import {persistCycle} from './archive.mjs';
 import {fetchPatchEvidence, assertSamePatchEvidence, sharedWindow} from './coverage.mjs';
 
@@ -52,20 +52,32 @@ try {
   if(!Object.values(menus).every(opts=>opts.includes(scope.window)))throw Error('No common requested window');
   evidence.ranks={};
   evidence.dateSelection={menus,priorStart,selected:scope.window};
+  const before={};
   async function open(kind) {
     if(kind!=='comps')await navigate(kind);
-    if(kind!=='augments')evidence.coverage[kind]=await selectScope(page,scope,{compPopulation:true,expectedPopulation:evidence.comps?.header?.denominator??null});
+    if(kind!=='augments')evidence.coverage[kind]=await selectScope(page,scope,{compPopulation:true,expectedPopulation:requested?null:(evidence.comps?.header?.denominator??null)});
     if(kind!=='augments')evidence.ranks[kind]={caption:scope.rankLabel,checked:scope.checkedMembers};
+    if(requested&&kind!=='augments')before[kind]=await readPageSample(page,scope);
+  }
+  async function confirm(kind,raw) {
+    if(!requested)return;
+    const after=await readPageSample(page,scope);
+    raw.pageSample={kind,additive:false,before:before[kind],after};
+    console.log('Independent sample',kind,scope.rank,before[kind].denominator,raw.compsAnalyzed,after.denominator);
+    if(before[kind].denominator!==raw.compsAnalyzed||after.denominator!==raw.compsAnalyzed)throw Error('Population changed on '+kind);
   }
   await open('comps');
   const comps = await collectComps(page, {...scope, pathDictionary:requirements.paths.dictionary});
   evidence.comps = comps.evidence;
+  await confirm('comps',comps.comps);
   await open('units');
   const units = await collectUnits(page, {...scope, dictionary: requirements.units.dictionary});
   evidence.units = units.evidence;
+  await confirm('units',units.raw);
   await open('items');
   const items = await collectItems(page, {...scope, dictionary: requirements.items.dictionary});
   evidence.items = items.evidence;
+  await confirm('items',items.raw);
   await open('augments');
   const augments = await collectAugments(page, scope, requirements.augments);
   evidence.augments = augments.evidence;

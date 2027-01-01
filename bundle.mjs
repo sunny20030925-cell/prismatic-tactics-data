@@ -1,3 +1,4 @@
+import bridge from './native-ingest.cjs';
 import {sameMembers} from './ranks.mjs';
 import {createHash} from 'node:crypto';
 import {mkdir, writeFile, rename} from 'node:fs/promises';
@@ -79,7 +80,10 @@ function checkedEnvelope({sources, counts, evidence, scope, startedAt, finishedA
     }
   }
   const populations=['comps','units','items'].map(kind=>sources[kind].compsAnalyzed);
-  ensure(relatedRankedPopulation(Math.min(...populations),Math.max(...populations)),
+  if(['comps','units','items'].some(k=>sources[k].pageSample!==undefined)){
+    ensure(archive&&['comps','units','items'].every(k=>bridge.pageSampleValid(sources[k],k,scope.rankMembers,evidence[k]?.header,startedAt,finishedAt)),
+      'BUNDLE_POPULATION_MISMATCH','Independent page sample verification failed.');
+  }else ensure(relatedRankedPopulation(Math.min(...populations),Math.max(...populations)),
     'BUNDLE_POPULATION_MISMATCH','The three ranked pages show incompatible sample denominators for this capture.');
   const comps = sources.comps.rows.map(row => String(row[0])).sort();
   const paths = sources.paths.rows.map(row => String(row.id)).sort();

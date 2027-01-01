@@ -139,6 +139,25 @@ function validHolder(row,index,envelope){
     Number.isSafeInteger(row.games)&&row.games>0&&Math.round(row.games*1000/envelope.sources.items.compsAnalyzed)===0&&
     proof?.index===index&&proof.sourceId===row.id&&Array.isArray(proof.sourceLinks)&&!proof.sourceLinks.length;
 }
+// The source may use different populations for different pages. Bind each
+// displayed denominator to two independent visible filter and rank readings.
+function pageSampleValid(raw,kind,members,header,start,finish) {
+  const sample=raw?.pageSample;
+  const normalize=s=>typeof s==='string'?s.replace(/\s/g,''):'';
+  const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const count=raw?.compsAnalyzed, at=Date.parse(raw?.capturedAt);
+  if(!sample||sample.kind!==kind||sample.additive!==false||!Array.isArray(members)||!members.length||
+      raw.window!=='Last 7 Days'||raw.queue!=='Ranked'||raw.source!=='https://www.metatft.com/'+kind||
+      !Number.isSafeInteger(count)||count<=0||header?.denominator!==count||!Array.isArray(header.filters)||
+      !equal(header.filters.slice(0,3),['Ranked',raw.patch,raw.window])||!normalize(header.filters[3])||
+      header.filters.length!==4||!equal(raw.rankMembers,members))return false;
+  const a=Date.parse(sample.before?.at), b=Date.parse(sample.after?.at);
+  return Date.parse(start)<=a&&a<=at&&at<=b&&b>a&&b<=Date.parse(finish)&&
+    [sample.before,sample.after].every(r=>r.denominator===count&&
+      Array.isArray(r.checked)&&equal([...r.checked].sort(),[...members].sort())&&
+      Array.isArray(r.filters)&&equal(r.filters.map(normalize),header.filters.map(normalize)));
+}
+
 function checkedRolling(envelope,rank) {
   const members=rankDetails(rank).members;
   ensure(envelope.scope.window==='Last 7 Days'&&same(envelope.scope.rankMembers,members)&&envelope.scope.rank===rank,
@@ -303,7 +322,12 @@ function validateEnvelope(envelope, options = {}) {
       && evidence.independentCounts.tierList.count === count && evidence.independentCounts.table.count === count && evidence.independentCounts.finalTable === count,
     'COLLECTOR_COUNT_MISMATCH', 'Augment Tier List, Table, and final table counts must agree.');
   }
-  if(['19.2','19.2b'].includes(envelope.patch)){
+  const independent=['comps','units','items'].some(k=>envelope.sources[k].pageSample!==undefined);
+  if(independent){
+    ensure(envelope.publicationMode==='rolling-seven-day'&&['comps','units','items'].every(kind=>
+      pageSampleValid(envelope.sources[kind],kind,rankDetails(envelope.scope.rank).members,envelope.evidence[kind]?.header,envelope.startedAt,envelope.finishedAt)),
+      'COLLECTOR_POPULATION_MISMATCH','Independent page denominator or filter readback changed.');
+  }else if(['19.2','19.2b'].includes(envelope.patch)){
     const ranked=['comps','units','items'].map(k=>envelope.sources[k].compsAnalyzed);
     ensure(ranked.every(v=>Number.isSafeInteger(v)&&v>0)&&Math.max(...ranked)/Math.min(...ranked)<=1.05,
       'COLLECTOR_POPULATION_MISMATCH','Ranked table population is not consistent across the same capture.');
@@ -582,4 +606,4 @@ async function runNativeIngest({tools, onProgress, now, rank='Emerald+'} = {}) {
   }
 }
 
-module.exports = {validateEnvelope, runNativeIngest, validHolder};
+module.exports = {validateEnvelope, runNativeIngest, validHolder, pageSampleValid};

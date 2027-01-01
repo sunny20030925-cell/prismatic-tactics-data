@@ -182,3 +182,21 @@ export async function selectScope(page, scope, {compPopulation=false,expectedPop
   if(expectedPopulation!==null) await waitForCompPopulation(()=>readCompCount(page),{expectedPopulation});
   return measureWindow(scope,values[2],{observedPatch:values[1],at:new Date()});
 }
+
+// Reopen the actual rank menu after the row sweep. A changed label alone
+// does not prove the data refreshed, so also require a stable population.
+export async function readPageSample(page, scope) {
+  const controls=page.locator('.StatsFilterContainer .FilterElement');
+  await controls.nth(3).click();
+  const menu=page.getByRole('menu');
+  await menu.waitFor({state:'visible'});
+  const checked=await selectedRanks(menu);
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
+  if(!sameMembers(scope.rank,checked))throw Error('Page rank changed '+scope.rank);
+  const filters=(await readReviewedFilters(page,scope)).map(v=>v.trim());
+  const expected=[scope.queue,scope.patch,scope.window,scope.rankLabel];
+  if(filters.some((v,i)=>v.replace(/\s/g,'')!==expected[i].replace(/\s/g,'')))throw Error('Page scope changed');
+  const denominator=await waitForCompPopulation(()=>readCompCount(page));
+  return {at:new Date().toISOString(),filters,checked,denominator};
+}

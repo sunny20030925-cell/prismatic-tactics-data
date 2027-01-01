@@ -166,7 +166,7 @@ function mockTools(envelope, options = {}) {
 }
 
 test('pure SHA-256 matches Node crypto for Unicode, padding boundaries, and large JSON without host crypto', () => {
-  assert.deepEqual(Object.keys(moduleObject.exports).sort(), ['runNativeIngest', 'validHolder', 'validateEnvelope']);
+  assert.deepEqual(Object.keys(moduleObject.exports).sort(), ['pageSampleValid', 'runNativeIngest', 'validHolder', 'validateEnvelope']);
   const base = fixture(); base.sources.comps.notes = '';
   const baseBytes = Buffer.byteLength(JSON.stringify(base.sources), 'utf8');
   const paddingCases = [55, 56, 63, 0, 1].map(remainder => 'a'.repeat((remainder - baseBytes % 64 + 64) % 64));
@@ -649,4 +649,32 @@ test('cross-check the exact 432041 ranked positions, preserve all six repeated i
    const b=copy(a);change(b.sources.paths.rows[0]);assert.throws(()=>verify(b),{code:'COLLECTOR_PATH_INCOMPLETE'});
  }
  assert.throws(()=>verify(JSON.parse(JSON.stringify(a).replaceAll('432041','432040'))),{code:'COLLECTOR_PATH_INCOMPLETE'});
+});
+
+function splitSample(){
+  const data=rankedInput('Gold');
+  for(const [kind,n] of Object.entries({comps:10000,units:12000,items:11000})){
+    const raw=data.sources[kind],header=data.evidence[kind].header;
+    raw.compsAnalyzed=header.denominator=n;
+    const proof=offset=>({at:new Date(Date.parse(raw.capturedAt)+offset).toISOString(),denominator:n,checked:['Gold'],filters:[...header.filters]});
+    raw.pageSample={kind,additive:false,before:proof(-1000),after:proof(1000)};
+  }
+  return data;
+}
+test('independent rank pages keep all three verified populations and reject a changed page',()=>{
+  const batch='extra-2026-12-15';
+  const {record,candidate}=prepareRank(splitSample(),batch);
+  assert.deepEqual(['comps','units','items'].map(k=>candidate.sources[k].compsAnalyzed),[10000,12000,11000]);
+  assert.equal(record.summary.additive,false);
+  for(const change of [
+    x=>delete x.pageSample, x=>x.pageSample.after.checked=['Silver'],
+    x=>x.pageSample.before.filters[1]='19.1',x=>x.pageSample.after.filters[2]='Last Day',
+    x=>x.pageSample.after.denominator++,x=>x.pageSample.before.at=x.pageSample.after.at,
+    x=>x.pageSample.kind='items',x=>x.pageSample.additive=true
+  ]) {
+    const input=splitSample();change(input.sources.units);
+    assert.throws(()=>prepareRank(input,batch),{code:'BUNDLE_POPULATION_MISMATCH'});
+    const copy=structuredClone(candidate);change(copy.sources.units);
+    assert.throws(()=>validateEnvelope(rehash(copy),{now:NOW,supportedPatch:copy.patch,rank:'Gold'}),{code:'COLLECTOR_POPULATION_MISMATCH'});
+  }
 });
