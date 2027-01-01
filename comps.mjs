@@ -120,8 +120,13 @@ export function validateCompCapture(row, path, scope = null) {
     || !/^\d+(\.\d+)?% Round Win Rate$/.test(x[1]) || parseFloat(x[1]) > 100)) throw Error('Missing or invalid early-board metric label ' + id);
   if (path.levelling.some(x => x.length !== 3 || !/^Lvl \d+$/.test(x[0]) || typeof x[1] !== 'string' || !x[1] || typeof x[2] !== 'string' || (x[2] !== '' && !/^\d+(\.\d+)?$/.test(x[2])))) throw Error('Incomplete levelling row ' + id);
   const roster=row[5].map(x=>x[0].replace(/^da_/,''));
-  if (!Array.isArray(path.positions) || !reviewedCompInstances(row[5],scope?.patch) || path.positions.some(x => x.length !== 2 || !Number.isInteger(x[1]) || x[1] < 0 || x[1] > 27)) throw Error('Invalid position board ' + id);
+  if (!Array.isArray(path.positions) || !reviewedCompInstances(row[5],scope?.patch,id) || path.positions.some(x => x.length !== 2 || !Number.isInteger(x[1]) || x[1] < 0 || x[1] > 27)) throw Error('Invalid position board ' + id);
   if (JSON.stringify([...roster].sort()) !== JSON.stringify(path.positions.map(x=>x[0]).sort()) || new Set(path.positions.map(x=>x[1])).size !== roster.length) throw Error('Position/roster mismatch ' + id);
+  if(isReviewedTrickshot(row[5],scope?.patch,id)){
+    const expected=instanceEvidence(path.positions);
+    if(expected.length!==6||JSON.stringify(path.positionInstances)!==JSON.stringify(expected))
+      throw Error('Unverified physical copies for source roster '+id);
+  }
   if (scope) validatePathIdentities(row, path, scope);
 }
 
@@ -170,7 +175,15 @@ export function reviewedCompBoardLevel(team) {
   return team.reduce((n,row)=>n+(/^da_baronnashor19$/i.test(row[0])?2:1),0);
 }
 
-export function reviewedCompInstances(team, patch) {
+// Verified on the provider's rendered 19.2b ranked card and its seven
+// distinct positioning hexes. Never infer a hex or merge items between copies.
+function isReviewedTrickshot(team,patch,id) {
+  return patch==='19.2b' && id==='432041' && team.length===7 &&
+    team.map(u=>String(u[0]).toLowerCase()).sort().join('|')===
+    'da_braum19|da_braum19|da_draven19|da_draven19|da_gragas19|da_kaisa19|da_kaisa19';
+}
+export function reviewedCompInstances(team, patch, compId) {
+  if(isReviewedTrickshot(team,patch,compId))return true;
   const grouped=new Map();
   for(const row of team||[]){
     const id=String(row[0]).toLowerCase(), found=grouped.get(id)||[];
@@ -179,11 +192,17 @@ export function reviewedCompInstances(team, patch) {
   return [...grouped].every(([id,rows])=>rows.length===1 ||
     (['19.2','19.2b'].includes(patch)&&id==='da_baronnashor19'&&rows.length===2&&rows[0][1]===rows[1][1]&&rows[0][2]===rows[1][2]));
 }
-export function exactPositionRoster(team, positions, patch) {
+export function instanceEvidence(positions){
+  const counts=new Map();
+  for(const [key] of positions)counts.set(key,(counts.get(key)||0)+1);
+  return positions.filter(([key])=>counts.get(key)>1)
+    .map(([sourceUnitKey,hex])=>({sourceUnitKey,hex,sourceInstanceId:sourceUnitKey+'@'+hex}));
+}
+export function exactPositionRoster(team, positions, patch, compId) {
   if(!Array.isArray(team)||!Array.isArray(positions)||!team.length||team.length!==positions.length)return false;
   const key=id=>String(id).toLowerCase().replace(/^da_/,'');
   const expected=team.map(row=>key(row[0])), observed=positions.map(row=>key(row[0]));
-  return expected.every(id=>/^[a-z0-9_]+$/.test(id))&&reviewedCompInstances(team,patch)&&
+  return expected.every(id=>/^[a-z0-9_]+$/.test(id))&&reviewedCompInstances(team,patch,compId)&&
     JSON.stringify([...expected].sort())===JSON.stringify([...observed].sort())&&
     positions.every(row=>row.length===2&&Number.isInteger(row[1])&&row[1]>=0&&row[1]<=27)&&
     new Set(positions.map(row=>row[1])).size===expected.length;
@@ -237,7 +256,7 @@ async function readExactPlannerBoard(page,id,team,scope,sample) {
     }));
     for(let attempt=0;attempt<20;attempt++){
       const positions=await read();
-      if(exactPositionRoster(team,positions,scope.patch))return {positions,source:'https://www.metatft.com/team-builder',selectedLevel:boardLevel,sourceRoster:target};
+      if(exactPositionRoster(team,positions,scope.patch,id))return {positions,source:'https://www.metatft.com/team-builder',selectedLevel:boardLevel,sourceRoster:target};
       await planner.waitForTimeout(500);
     }
     throw Error('The provider planner did not show all exact roster members on distinct valid hexes.');
@@ -246,6 +265,11 @@ async function readExactPlannerBoard(page,id,team,scope,sample) {
   } finally {if(opened&&opened!==planner)await opened.close();await planner.close()}
 }
 
+export function earlyReady(early){
+  return Array.isArray(early)&&early.length===4&&early.every(([members,metric])=>
+    Array.isArray(members)&&members.length&&members.every(Boolean)&&new Set(members).size===members.length&&
+    /^\d+(\.\d+)?% Round Win Rate$/.test(metric)&&parseFloat(metric)<=100);
+}
 export async function collectComps(page, scope) {
   const source = 'https://www.metatft.com/comps';
   if (new URL(page.url()).origin + new URL(page.url()).pathname !== source) throw Error('Unexpected comps page');
@@ -288,7 +312,7 @@ export async function collectComps(page, scope) {
     // Waiting on an unattached child alone cannot scroll its parent into view.
     await visitCensusedComp(page, id);
     await waitForCompPanel(page,id);
-    const captured=await page.evaluate(id=>{
+    const readPanel=()=>page.evaluate(id=>{
       const r=document.getElementById('row_'+id),e=document.getElementById('Collapse_'+id);
       const key=s=>(s||'').split('/').pop().replace(/\.png.*$/,'').toLowerCase();
       const row=[id,r.querySelector('.Comp_Title')?.textContent.trim(),r.querySelector('.CompRowTierBadge')?.textContent.trim(),
@@ -316,19 +340,25 @@ export async function collectComps(page, scope) {
           key(n.parentElement.querySelector('image.UnitHexImage').getAttribute('href')).replace(/^da_/,''),Number(n.id.replace('Hex_',''))])};
       return {row,path};
     },id);
+    // Visible card shells may precede the actual portraits and percentages.
+    // Each retry is an atomic re-read of the same expanded comp.
+    let captured=await readPanel();
+    for(let retry=0;retry<8&&!earlyReady(captured.path.early);retry++){
+      await page.waitForTimeout(500);
+      captured=await readPanel();
+    }
     const {row,path}=captured;
-    if(['19.2','19.2b'].includes(scope.patch) && !exactPositionRoster(row[5],path.positions,scope.patch)){
+    if(!earlyReady(path.early))throw Error('Incomplete early boards '+id+': '+JSON.stringify(path.early));
+    if(['19.2','19.2b'].includes(scope.patch) && !exactPositionRoster(row[5],path.positions,scope.patch,id)){
       const board=await readExactPlannerBoard(page,id,row[5],scope,header.denominator);
       path.positions=board.positions;
       path.positionSource={url:board.source,selectedLevel:board.selectedLevel,sourceRoster:board.sourceRoster};
       console.log('Verified exact rendered planner positions for source comp '+id+' ('+board.positions.length+' units).');
     }
+    const copies=instanceEvidence(path.positions);
+    if(copies.length)path.positionInstances=copies;
     validateCompCapture(row,path,scope);
-    if(row[5].filter(unit=>unit[0].toLowerCase()==='da_baronnashor19').length===2){
-      path.positionInstances=path.positions.filter(pos=>pos[0]==='baronnashor19')
-        .map(pos=>({sourceUnitKey:pos[0],hex:pos[1],sourceInstanceId:pos[0]+'@'+pos[1]}));
-      console.log('Verified two independently displayed Baron positions for comp '+id+'.');
-    }
+    if(copies.length)console.log('Verified independent source positions for comp '+id+' ('+copies.length+' physical copies).');
     rows.push(row);paths.push(path);
   }
   const censusAtFinish = await collectCompCensus(page);

@@ -634,3 +634,19 @@ test('a live lease is honored, then the same staged run resumes once with no new
   assert.equal(mock.calls.filter(c=>c.name==='finalize_refresh').length,22);
   assert(!mock.calls.some(c=>['stage_source','continue_refresh'].includes(c.name)));
 });
+
+test('cross-check the exact 432041 ranked positions, preserve all six repeated instances and refuse borrowed or missing cells',()=>{
+ const a=JSON.parse(JSON.stringify(fixture()).replaceAll('430010','432041').replaceAll('19.1c','19.2b'));
+ for(const e of [a.evidence.patchAtStart,a.evidence.patchAtFinish]){e.metadata.patch='19.2';e.metadata.b_patch_version='b'}
+ for(const kind of ['units','items']){a.sources[kind].compsAnalyzed=10000;a.evidence[kind].header.denominator=10000}
+ const p=a.sources.paths.rows[0];
+ p.positions=[['gragas19',2],['braum19',3],['braum19',4],['kaisa19',21],['draven19',22],['draven19',26],['kaisa19',27]];
+ a.sources.comps.rows[0][5]=['kaisa','kaisa','draven','draven','braum','braum','gragas'].map((k,i)=>['da_'+k+'19',i%2||i===6?0:3,'']);
+ p.positionInstances=p.positions.slice(1).map(([sourceUnitKey,hex])=>({sourceUnitKey,hex,sourceInstanceId:sourceUnitKey+'@'+hex}));
+ const verify=value=>validateEnvelope(rehash(value),{now:NOW,supportedPatch:'19.2b'});
+ assert.doesNotThrow(()=>verify(a));
+ for(const change of [v=>v.positionInstances.pop(),v=>v.positionInstances[0].sourceInstanceId='braum19@4',v=>v.positions[0][1]=3,v=>v.positions.pop()]){
+   const b=copy(a);change(b.sources.paths.rows[0]);assert.throws(()=>verify(b),{code:'COLLECTOR_PATH_INCOMPLETE'});
+ }
+ assert.throws(()=>verify(JSON.parse(JSON.stringify(a).replaceAll('432041','432040'))),{code:'COLLECTOR_PATH_INCOMPLETE'});
+});

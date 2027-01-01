@@ -141,3 +141,21 @@ test('19.2b starts at its own source timestamp and rejects the previous patch',(
  assert.equal(exactPositionRoster(roster,positions.slice(1),'19.2b'),false);
  assert.equal(exactPositionRoster(roster,positions,'19.2a'),false);
 });
+
+import {earlyReady,instanceEvidence} from '../comps.mjs';
+test('19.2b ranked Trickshot keeps all seven pieces and six separate copy identities',()=>{
+ const team=['kaisa','kaisa','draven','draven','braum','braum','gragas'].map((key,i)=>['da_'+key+'19',i===0||i===2||i===4?3:0,'']);
+ const cells=[['gragas19',2],['braum19',3],['braum19',4],['kaisa19',21],['draven19',22],['draven19',26],['kaisa19',27]];
+ assert.equal(exactPositionRoster(team,cells,'19.2b','432041'),true);
+ assert.deepEqual(instanceEvidence(cells).map(r=>r.sourceInstanceId),['braum19@3','braum19@4','kaisa19@21','draven19@22','draven19@26','kaisa19@27']);
+ for(const [version,id] of [['19.2','432041'],['19.2b','432052'],['19.2b',undefined]])
+   assert.equal(exactPositionRoster(team,cells,version,id),false);
+ for(const altered of [cells.slice(1),[...cells.slice(0,-1),['kaisa19',26]],[...cells.slice(0,-1),['draven19',27]],[...cells.slice(0,-1),['kaisa19',28]]])
+   assert.equal(exactPositionRoster(team,altered,'19.2b','432041'),false);
+});
+test('wait for all four real early rows, never invent a missing or malformed percentage',()=>{
+ const rows=[4,5,6,7].map(n=>[Array.from({length:n},(_,i)=>'slot'+i),'74.1% Round Win Rate']);
+ assert.ok(earlyReady(rows));assert.ok(!earlyReady(rows.slice(1)));
+ for(const bad of [[['a','a'],'74.1% Round Win Rate'],[['x'],'Round Win Rate'],[['a'],'101.3% Round Win Rate'],[[],'0% Round Win Rate']])
+   assert.ok(!earlyReady([bad,...rows.slice(1)]));
+});

@@ -237,18 +237,28 @@ function verifyCensus(envelope, times) {
     const instances=path.positions.filter(row=>row?.[0]==='baronnashor19').map(([sourceUnitKey,hex])=>({sourceUnitKey,hex,sourceInstanceId:sourceUnitKey+'@'+hex}));
     const exactInstances=['19.2','19.2b'].includes(envelope.patch)&&copies.length===2&&distinct===roster.length-1&&copies[0][1]===copies[1][1]&&copies[0][2]===copies[1][2]
       &&instances.length===2&&same(path.positionInstances,instances);
+    const pairs=path.positions.filter(row=>row&&['kaisa19','draven19','braum19'].includes(row[0]))
+      .map(([sourceUnitKey,hex])=>({sourceUnitKey,hex,sourceInstanceId:sourceUnitKey+'@'+hex}));
+    const exactTrickshot=isReviewedTrickshot(comp[5],envelope.patch,comp[0])&&pairs.length===6&&same(path.positionInstances,pairs);
     const distinctIdentities=distinct===roster.length&&path.positionInstances==null;
     if(path.positionSource!=null)ensure(['19.2','19.2b'].includes(envelope.patch)&&path.positionSource.url==='https://www.metatft.com/team-builder'
       &&path.positionSource.selectedLevel===roster.length+copies.length&&same(path.positionSource.sourceRoster,comp[5].map(x=>x[0].toLowerCase()).sort()),
       'COLLECTOR_PATH_INCOMPLETE','The exact source planner is not bound to the same full roster.');
     ensure(path.positions.every(row=>Array.isArray(row)&&row.length===2&&typeof row[0]==='string'&&Number.isInteger(row[1])&&row[1]>=0&&row[1]<=27)
       &&same([...roster].sort(),path.positions.map(row=>row[0].toLowerCase()).sort())
-      &&(distinctIdentities||exactInstances)&&new Set(path.positions.map(row=>row[1])).size===roster.length,
+      &&(distinctIdentities||exactInstances||exactTrickshot)&&new Set(path.positions.map(row=>row[1])).size===roster.length,
     'COLLECTOR_PATH_INCOMPLETE', 'Position roster or board cells differ from the source comp.');
   }
 }
 
 /** Pure validation. `now` is a real instant supplied by the caller/test clock. */
+// Verified on the provider's rendered 19.2b ranked card and its seven
+// distinct positioning hexes. Never infer a hex or merge items between copies.
+function isReviewedTrickshot(team,patch,id) {
+  return patch==='19.2b' && id==='432041' && team.length===7 &&
+    team.map(u=>String(u[0]).toLowerCase()).sort().join('|')===
+    'da_braum19|da_braum19|da_draven19|da_draven19|da_gragas19|da_kaisa19|da_kaisa19';
+}
 function validateEnvelope(envelope, options = {}) {
   ensure(object(envelope) && envelope.schemaVersion === 1 && envelope.collectorVersion === 2
     && envelope.publicationStatus === 'collected-awaiting-site-cross-validation', 'COLLECTOR_SCHEMA_INVALID', 'Unreviewed capture schema or publication status.');
