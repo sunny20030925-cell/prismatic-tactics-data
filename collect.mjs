@@ -1,5 +1,5 @@
 import {members} from './ranks.mjs';
-import {persistRank} from './rank-save.mjs';
+import {persistRank,existingRank} from './rank-save.mjs';
 import {chromium} from 'playwright';
 import {readFile} from 'node:fs/promises';
 import {collectComps} from './comps.mjs';
@@ -17,6 +17,10 @@ if(requested){scope.rank=requested; scope.rankMembers=members(requested);}
 if (scope.queue !== 'Ranked' || scope.timezone !== 'Asia/Taipei') throw Error('Unexpected reviewed scope');
 for (const kind of ['comps', 'paths', 'units', 'items', 'augments']) {
   if (requirements[kind]?.supported_patch !== scope.patch) throw Error('The reviewed identity dictionary does not support the requested patch: ' + kind);
+}
+if(requested&&await existingRank(scope,process.env.TFT_BATCH,requested)){
+  console.log('Already verified on current checkout. No new capture or write.',requested,process.env.TFT_BATCH);
+  process.exit(0);
 }
 const start = Date.now();
 scope.patchEvidence = await fetchPatchEvidence(scope);

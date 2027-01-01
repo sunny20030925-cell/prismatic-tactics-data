@@ -678,3 +678,17 @@ test('independent rank pages keep all three verified populations and reject a ch
     assert.throws(()=>validateEnvelope(rehash(copy),{now:NOW,supportedPatch:copy.patch,rank:'Gold'}),{code:'COLLECTOR_POPULATION_MISMATCH'});
   }
 });
+
+import {existingRank} from '../rank-save.mjs';
+test('a queued matrix rechecks the live checkout and never recollects a preserved rank',async()=>{
+ const input=splitSample(),batch='extra-2026-12-15',rank='Gold';
+ const {record,candidate}=prepareRank(input,batch);
+ const lookup=async name=>name===rankFile(rank)?candidate:record;
+ const check=()=>existingRank(input.scope,batch,rank,lookup,NOW);
+ assert.equal(await existingRank(input.scope,batch,rank,async()=>null,NOW),false);
+ assert.equal(await check(),true);
+ const copy0=candidate.sha256;
+ candidate.sha256='0'.repeat(64);await assert.rejects(check,/Current rank differs/);
+ candidate.sha256=copy0;
+ record.summary.additive=true;await assert.rejects(check,/Rank archive mismatch/);
+});

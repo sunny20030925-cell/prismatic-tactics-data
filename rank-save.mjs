@@ -42,6 +42,18 @@ export function fromArchive(record,scope,batch,rank,now=Date.now()){
   return candidate;
 }
 async function read(file){try{return JSON.parse(await readFile(file,'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e}}
+// A queued matrix can be based on an older commit. Check the actual checkout
+// again before opening the browser. Never restamp or overwrite this batch.
+export async function existingRank(scope,batch,rank,lookup=read,now=Date.now()){
+  const path=archivePath(scope,batch,rank);
+  const record=await lookup('data/'+path);
+  if(!record)return false;
+  const current=await lookup(rankFile(rank));
+  const candidate=fromArchive(record,scope,batch,rank,now);
+  if(!current||current.sha256!==candidate.sha256||current.finishedAt!==candidate.finishedAt||
+     digest(current.sources)!==candidate.sha256||current.scope.rank!==rank)throw Error('Current rank differs from saved batch');
+  return true;
+}
 async function write(file,value,replace=false){
   await mkdir(dirname(file),{recursive:true});
   if(!replace)await writeFile(file,JSON.stringify(value),{flag:'wx'});
@@ -58,6 +70,7 @@ export async function persistRank(input,batch){
   if(!await read(archive))await write(archive,record);
   const saved=await read(archive);
   if(saved.capture.sha256!==digest(saved.capture.sources)||saved.capture.scope.rank!==input.scope.rank)throw Error('Archive mismatch');
+  if(saved.capture.sha256!==record.capture.sha256)throw Error('Cannot promote a different capture for this saved batch');
   const previous=await read(current);
   if(previous&&previous.scope.rank!==input.scope.rank)throw Error('Prior rank mismatch');
   const promote=candidate&&latestFull(previous,candidate)===candidate;
